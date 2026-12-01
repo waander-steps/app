@@ -14,15 +14,15 @@
 <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Instrument+Sans:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Instrument+Sans:wght@400;600;700&family=Special+Elite&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top">
-  <div class="brand">
+  <button id="brandBtn" class="brand" type="button" aria-label="Che cos'è Waander Steps">
     <svg viewBox="0 0 100 100" aria-hidden="true"><g transform="rotate(-10 50 50)"><g fill="#ffffff"><rect x="22" y="10" width="56" height="44" rx="22"></rect><path d="M31 46L23 60L42 51Z"></path><ellipse cx="52" cy="80" rx="14" ry="12"></ellipse></g><g fill="#fc6400"><circle cx="34" cy="33" r="4.6"></circle><circle cx="43.5" cy="28.5" r="5.1"></circle><circle cx="53.5" cy="26.5" r="5.6"></circle><circle cx="64.5" cy="28" r="6.4"></circle></g></g></svg>
-    <span>Waander Steps</span>
-  </div>
+    <span class="full">Waander Steps</span><span class="short">Steps</span>
+  </button>
   <div class="seg" role="tablist">
     <button id="tabMap" class="on" role="tab" aria-selected="true">Mappa</button>
     <button id="tabList" role="tab" aria-selected="false">Elenco</button>

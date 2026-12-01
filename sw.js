@@ -1,5 +1,5 @@
 // Waander Steps — tiene l'app disponibile anche senza rete (le mappe di sfondo no)
-const CACHE = 'ws-v9';
+const CACHE = 'ws-v12';
 const SHELL = ['./', './index.html', './style.css', './app.js', './book.js', './drive.js', './config.js', './manifest.webmanifest', './icon-192.png', './icon-512.png',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css'];

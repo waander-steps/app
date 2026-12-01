@@ -113,11 +113,6 @@ function updateBoth(id, meta, body) {
   return api(`/files/${encodeURIComponent(id)}?uploadType=multipart&fields=id`, { method: 'PATCH', raw: fd, base: UP });
 }
 const rename = (id, meta) => api(`/files/${encodeURIComponent(id)}?fields=id`, { method: 'PATCH', json: meta });
-async function findKind(folder, kind) {
-  const q = encodeURIComponent(`'${folder}' in parents and trashed=false and appProperties has { key='ht' and value='${kind}' }`);
-  const r = await api(`/files?q=${q}&fields=files(id)`);
-  return r.files && r.files.length ? r.files[0].id : null;
-}
 
 async function ensureFolder() {
   const prev = get('folder');
@@ -177,7 +172,7 @@ async function runSync() {
     const folderChanged = await ensureFolder();
     const folder = get('folder');
     if (folderChanged) {
-      put('diary', null); put('atlas', null);
+      put('diaries', null); put('bookSig', null); put('bookV2', null);
       for (const t of HT.thoughts()) { t.fileId = null; t.photoFileId = null; t.photoName = null; t.synced = false; await HT.save(t); }
     }
 
@@ -245,8 +240,8 @@ async function runSync() {
       if (t.synced && t.fileId && !seen.has(t.id) && !pushed.has(t.id)) { await HT.remove(t); removed++; }
     }
 
-    // 5. diario e atlante, solo quando qualcosa è cambiato
-    if (pushed.size || added || removed || tomb.length || !get('diary') || !get('atlas')) await writeBook(folder);
+    // 5. il diario dell'anno, solo se qualcosa di quell'anno è cambiato
+    await writeBook(folder);
 
     put('last', new Date().toISOString());
     HT.refresh();
@@ -261,28 +256,53 @@ async function runSync() {
   }
 }
 
-/* il diario come documento Google e l'atlante come pagina HTML, sempre nella stessa cartella */
-async function writeOne(folder, kind, meta, body) {
-  let id = get(kind) || await findKind(folder, kind);
-  if (id) {
-    try { await updateMedia(id, body); }
-    catch (e) {
-      if (e.auth) throw e;
-      if (e.status !== 404) { try { await rename(id, { trashed: true }); } catch (e2) { if (e2.auth) throw e2; } }
-      id = null;
-    }
+/* il diario: un documento Google per ogni anno, riscritto solo quando cambia qualcosa di quell'anno */
+const sigOf = list => {
+  let h = 5381;
+  const str = list.map(t => `${t.id}:${t.text.length}:${t.place || ''}:${t.alt ?? ''}:${t.photoFileId || ''}`).sort().join('|');
+  for (let k = 0; k < str.length; k++) h = ((h << 5) + h + str.charCodeAt(k)) | 0;
+  return list.length + '-' + (h >>> 0).toString(36);
+};
+async function findDiary(folder, year) {
+  const q = encodeURIComponent(`'${folder}' in parents and trashed=false and appProperties has { key='ht' and value='diary' } and appProperties has { key='year' and value='${year}' }`);
+  const r = await api(`/files?q=${q}&fields=files(id)`);
+  return r.files && r.files.length ? r.files[0].id : null;
+}
+async function cleanupOldBook(folder) {
+  // una volta sola: via il diario unico delle prime prove e l'atlante, che ora vive solo nello ZIP
+  if (get('bookV2')) return;
+  const q = encodeURIComponent(`'${folder}' in parents and trashed=false and (appProperties has { key='ht' and value='diary' } or appProperties has { key='ht' and value='atlas' })`);
+  const r = await api(`/files?q=${q}&fields=files(id,appProperties)`);
+  for (const f of r.files || []) {
+    const p = f.appProperties || {};
+    if (p.ht === 'atlas' || !p.year) { try { await rename(f.id, { trashed: true }); } catch (e) { if (e.auth) throw e; } }
   }
-  if (!id) id = (await uploadNew({ ...meta, parents: [folder], appProperties: { ht: kind } }, body)).id;
-  put(kind, id);
+  put('diary', null); put('atlas', null); put('bookV2', '1');
 }
 async function writeBook(folder) {
-  const all = window.HT.thoughts();
-  await writeOne(folder, 'diary',
-    { name: 'Le mie orme', mimeType: 'application/vnd.google-apps.document', description: 'Il diario di Waander Steps: si aggiorna da solo a ogni sincronizzazione.' },
-    new Blob([B.docHTML(all)], { type: 'text/html' }));
-  await writeOne(folder, 'atlas',
-    { name: 'Atlante delle mie orme.html', mimeType: 'text/html', description: 'Scarica tutta la cartella e apri questo file nel browser: mappa, orme e foto insieme.' },
-    new Blob([B.atlasHTML(all, t => t.photoName ? encodeURIComponent(t.photoName) : null)], { type: 'text/html' }));
+  await cleanupOldBook(folder);
+  const years = {};
+  for (const t of window.HT.thoughts()) (years[new Date(t.created).getFullYear()] ||= []).push(t);
+  const ids = JSON.parse(get('diaries') || '{}'), sigs = JSON.parse(get('bookSig') || '{}');
+  for (const y of Object.keys(ids)) if (!years[y]) years[y] = [];   // un anno rimasto vuoto si aggiorna anche lui
+  for (const y of Object.keys(years)) {
+    const sig = sigOf(years[y]);
+    if (ids[y] && sigs[y] === sig) continue;
+    const body = new Blob([B.docHTML(years[y], { year: y })], { type: 'text/html' });
+    let id = ids[y] || await findDiary(folder, y);
+    if (id) {
+      try { await updateMedia(id, body); }
+      catch (e) {
+        if (e.auth) throw e;
+        if (e.status !== 404) { try { await rename(id, { trashed: true }); } catch (e2) { if (e2.auth) throw e2; } }
+        id = null;
+      }
+    }
+    if (!id) id = (await uploadNew({ name: `Le mie orme ${y}`, mimeType: 'application/vnd.google-apps.document',
+      description: `Il diario di Waander Steps per il ${y}: si aggiorna da solo.`, parents: [folder], appProperties: { ht: 'diary', year: String(y) } }, body)).id;
+    ids[y] = id; sigs[y] = sig;
+    put('diaries', JSON.stringify(ids)); put('bookSig', JSON.stringify(sigs));
+  }
 }
 
 const pending = () => (window.HT ? window.HT.thoughts().filter(t => !t.synced).length : 0) + JSON.parse(get('tomb') || '[]').length;
@@ -308,7 +328,7 @@ function renderMenu(force) {
     const n = pending();
     kids.splice(2, 0, el('p', { class: n ? 'warn' : 'muted', text: n
       ? `${n === 1 ? 'Un pensiero non è' : n + ' pensieri non sono'} ancora nel Drive: tocca Sincronizza ora.`
-      : 'Nel Drive, cartella Waander Steps, trovi anche il diario «Le mie orme» e l\'atlante: restano leggibili anche senza l\'app.' }));
+      : 'Nel Drive, cartella Waander Steps, trovi anche il diario «Le mie orme», un documento per ogni anno: resta leggibile anche senza l\'app.' }));
   }
   menuBox.replaceChildren(...kids);
 }

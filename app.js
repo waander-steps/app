@@ -89,7 +89,13 @@ const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',
   { maxZoom: 19, attribution: '© OpenStreetMap' }).addTo(map);
 const topo = L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',
   { maxZoom: 17, subdomains: 'abc', attribution: '© OpenStreetMap, SRTM · OpenTopoMap' });
-L.control.layers({ 'Stradale': osm, 'Topografica': topo }, null, { position: 'topright' }).addTo(map);
+const sat = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
+  { maxZoom: 19, maxNativeZoom: 18, attribution: 'Immagini © Esri, Maxar, Earthstar Geographics' });
+const BASES = { 'Stradale': osm, 'Topografica': topo, 'Satellite': sat };
+L.control.layers(BASES, null, { position: 'topright' }).addTo(map);
+/* la mappa scelta l'ultima volta (solo una comodità: se non si può ricordare, resta la stradale) */
+try { const b = localStorage.getItem('ht.base'); if (b && BASES[b] && b !== 'Stradale') { map.removeLayer(osm); BASES[b].addTo(map); } } catch { /* nulla */ }
+map.on('baselayerchange', e => { try { localStorage.setItem('ht.base', e.name); } catch { /* nulla */ } });
 L.control.zoom({ position: 'topright' }).addTo(map);
 const pins = L.layerGroup().addTo(map);
 let me = null;
@@ -99,8 +105,8 @@ const BK = window.HTBook;
 const tilt = id => { let h = 0; for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) | 0; return (Math.abs(h) % 50) - 25; };
 const footIcon = t => L.divIcon({
   className: 'foot' + (t.photo ? ' photo' : ''),
-  html: `<svg viewBox="0 0 100 100" style="transform:rotate(${tilt(t.id)}deg)">${BK.footSVG({ fill: BK.ORANGE, toes: t.photo ? BK.DEEP : BK.CREAM, stroke: '#fff' })}</svg>`,
-  iconSize: [36, 36], iconAnchor: [18, 18]
+  html: `<span class="disc"><svg viewBox="0 0 100 100" style="transform:rotate(${tilt(t.id)}deg)">${BK.footSVG({ fill: BK.ORANGE, toes: t.photo ? BK.GREEN : BK.CREAM })}</svg></span>`,
+  iconSize: [44, 44], iconAnchor: [22, 22]
 });
 
 function renderPins() {
@@ -375,14 +381,52 @@ function wrap(g, text, maxW) {
   }
   return out;
 }
+/* l'orma di Waander Steps disegnata sul canvas: stessa geometria del logo, in un quadrato di 100 */
+function drawFoot(g, cx, cy, size, rot, fill, toes) {
+  g.save(); g.translate(cx, cy); g.rotate((rot - 10) * Math.PI / 180); g.scale(size / 100, size / 100); g.translate(-50, -50);
+  g.fillStyle = fill;
+  g.beginPath(); g.moveTo(44, 10); g.lineTo(56, 10); g.arc(56, 32, 22, -Math.PI / 2, Math.PI / 2); g.lineTo(44, 54); g.arc(44, 32, 22, Math.PI / 2, Math.PI * 1.5); g.fill();
+  g.beginPath(); g.moveTo(31, 46); g.lineTo(23, 60); g.lineTo(42, 51); g.closePath(); g.fill();
+  g.beginPath(); g.ellipse(52, 80, 14, 12, 0, 0, Math.PI * 2); g.fill();
+  g.fillStyle = toes;
+  for (const [x, y, r] of [[34, 33, 4.6], [43.5, 28.5, 5.1], [53.5, 26.5, 5.6], [64.5, 28, 6.4]]) { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); }
+  g.restore();
+}
+/* testo lungo un arco: in alto si legge da sinistra a destra, in basso anche (lettere girate verso l'esterno) */
+function arcText(g, text, cx, cy, r, top, spacing) {
+  const chars = [...text], widths = chars.map(ch => g.measureText(ch).width + spacing);
+  const total = widths.reduce((a, b) => a + b, 0) - spacing;
+  let a = (top ? -Math.PI / 2 : Math.PI / 2) + (top ? -1 : 1) * total / r / 2;
+  g.textAlign = 'center'; g.textBaseline = 'middle';
+  chars.forEach((ch, k) => {
+    const half = (widths[k] - spacing) / 2 / r;
+    a += top ? half : -half;
+    g.save(); g.translate(cx + Math.cos(a) * r, cy + Math.sin(a) * r); g.rotate(top ? a + Math.PI / 2 : a - Math.PI / 2); g.fillText(ch, 0, 0); g.restore();
+    a += top ? half + spacing / r : -(half + spacing / r);
+  });
+  g.textBaseline = 'alphabetic';
+}
+const MONTHS = ['GEN', 'FEB', 'MAR', 'APR', 'MAG', 'GIU', 'LUG', 'AGO', 'SET', 'OTT', 'NOV', 'DIC'];
+const coordParts = t => [
+  `${Math.abs(t.lat).toFixed(5).replace('.', ',')}° ${t.lat >= 0 ? 'N' : 'S'}`,
+  `${Math.abs(t.lon).toFixed(5).replace('.', ',')}° ${t.lon >= 0 ? 'E' : 'O'}`
+];
+
 async function postcard(t) {
   openSheet(el('div', { class: 'detail' }, el('p', { class: 'muted', text: 'Preparo la cartolina…' })), { tall: true });
-  try { await Promise.all([document.fonts.load('700 56px Caveat'), document.fonts.load('600 24px "Instrument Sans"')]); } catch { /* font di sistema */ }
-  const W = 1600, H = 1080, INK = '#1a2b2a', PINE = '#0b5e4a', RED = '#fc6400';
+  try { await Promise.all([document.fonts.load('700 56px Caveat'), document.fonts.load('600 24px "Instrument Sans"'), document.fonts.load('40px "Special Elite"')]); } catch { /* font di sistema */ }
+  const W = 1600, H = 1080, INK = '#1d2a26', DEEP = '#0b5e4a', GREEN = '#00bd8c', ORANGE = '#fc6400', PAPER = '#fbf7ee';
+  const TYPE = '"Special Elite", "Courier New", monospace', SANS = '"Instrument Sans", sans-serif';
   const c = el('canvas', { width: W, height: H }), g = c.getContext('2d');
-  g.fillStyle = '#fbf8f1'; g.fillRect(0, 0, W, H);
+  let seed = [...t.id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7) || 7;
+  const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const d = new Date(t.created);
 
-  // fronte: foto o campo di quota
+  // carta, con una grana leggera
+  g.fillStyle = PAPER; g.fillRect(0, 0, W, H);
+  for (let k = 0; k < 9000; k++) { g.fillStyle = rnd() < 0.5 ? 'rgba(120,100,60,.05)' : 'rgba(255,255,255,.35)'; g.fillRect(rnd() * W, rnd() * H, 1 + rnd() * 2, 1 + rnd() * 2); }
+
+  // fronte: la foto, o la quota disegnata con l'orma
   const P = { x: 56, y: 56, w: 820, h: H - 112 };
   if (t.photo) {
     const img = await loadImg(t.photo);
@@ -390,84 +434,134 @@ async function postcard(t) {
     const sw = P.w / s, sh = P.h / s;
     g.drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, P.x, P.y, P.w, P.h);
   } else {
-    g.fillStyle = PINE; g.fillRect(P.x, P.y, P.w, P.h);
+    g.fillStyle = DEEP; g.fillRect(P.x, P.y, P.w, P.h);
     g.save(); g.beginPath(); g.rect(P.x, P.y, P.w, P.h); g.clip();
-    const cx = P.x + P.w / 2, cy = P.y + P.h / 2;
-    g.strokeStyle = 'rgba(244,239,228,.22)'; g.lineWidth = 2;
-    for (let i = 1; i <= 9; i++) {
+    const cx = P.x + P.w / 2, cy = P.y + P.h / 2 - 30;
+    g.strokeStyle = 'rgba(255,255,255,.16)'; g.lineWidth = 2;
+    for (let k = 1; k <= 10; k++) {
       g.beginPath();
-      for (let a = 0; a <= 64; a++) {
-        const th = a / 64 * Math.PI * 2, rr = i * 48 * (1 + 0.12 * Math.sin(th * 3 + i) + 0.06 * Math.cos(th * 5 - i));
+      for (let a = 0; a <= 72; a++) {
+        const th = a / 72 * Math.PI * 2, rr = k * 46 * (1 + 0.12 * Math.sin(th * 3 + k) + 0.06 * Math.cos(th * 5 - k));
         const x = cx + Math.cos(th) * rr * 1.15, y = cy + Math.sin(th) * rr * 0.9;
         a ? g.lineTo(x, y) : g.moveTo(x, y);
       }
       g.closePath(); g.stroke();
     }
     g.restore();
-    g.fillStyle = RED; g.beginPath(); g.arc(cx, cy, 16, 0, 7); g.fill();
-    g.strokeStyle = '#fff'; g.lineWidth = 5; g.stroke();
-    g.fillStyle = '#f4efe4'; g.font = '600 30px "Instrument Sans", sans-serif'; g.textAlign = 'center';
-    g.fillText(coordStr(t), cx, P.y + P.h - 56);
-    g.textAlign = 'left';
+    drawFoot(g, cx, cy, 190, -8, '#ffffff', ORANGE);
+    if (t.alt != null) { g.fillStyle = '#ffffff'; g.font = `700 64px ${SANS}`; g.textAlign = 'center'; g.fillText(`${t.alt.toLocaleString('it-IT')} m`, cx, P.y + P.h - 90); g.textAlign = 'left'; }
   }
 
-  // francobollo dentellato
-  const S = { x: 1302, y: 72, w: 232, h: 286 }, step = 22, rad = 7;
-  g.fillStyle = '#ffffff'; g.shadowColor = 'rgba(0,0,0,.12)'; g.shadowBlur = 8;
-  g.fillRect(S.x, S.y, S.w, S.h); g.shadowBlur = 0;
-  g.fillStyle = '#fbf8f1';
-  for (let x = S.x; x <= S.x + S.w; x += step) for (const y of [S.y, S.y + S.h]) { g.beginPath(); g.arc(x, y, rad, 0, 7); g.fill(); }
-  for (let y = S.y; y <= S.y + S.h; y += step) for (const x of [S.x, S.x + S.w]) { g.beginPath(); g.arc(x, y, rad, 0, 7); g.fill(); }
-  const I = { x: S.x + 20, y: S.y + 20, w: S.w - 40, h: S.h - 40 };
-  g.fillStyle = RED; g.fillRect(I.x, I.y, I.w, I.h);
-  g.fillStyle = 'rgba(255,255,255,.9)'; g.beginPath(); g.arc(I.x + I.w - 46, I.y + 58, 18, 0, 7); g.fill();
-  g.fillStyle = 'rgba(255,255,255,.55)';
-  g.beginPath(); g.moveTo(I.x, I.y + I.h - 70); g.lineTo(I.x + 60, I.y + 110); g.lineTo(I.x + 120, I.y + I.h - 70); g.fill();
-  g.fillStyle = '#fff';
-  g.beginPath(); g.moveTo(I.x + 40, I.y + I.h - 70); g.lineTo(I.x + 122, I.y + 86); g.lineTo(I.x + I.w, I.y + I.h - 70); g.fill();
-  g.fillStyle = '#fff'; g.font = '700 30px "Instrument Sans", sans-serif'; g.textAlign = 'center';
-  g.fillText(t.alt != null ? `${t.alt.toLocaleString('it-IT')} m` : '· · ·', I.x + I.w / 2, I.y + I.h - 24);
-  g.font = '600 18px "Instrument Sans", sans-serif'; g.textAlign = 'left';
-  g.fillText(t.country || '', I.x + 12, I.y + 28);
+  // la linea di mezzo, con la scritta stampata in verticale come sulle cartoline vere
+  g.strokeStyle = 'rgba(29,42,38,.22)'; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(918, 120); g.lineTo(918, H - 120); g.stroke();
+  g.save(); g.translate(904, H / 2); g.rotate(-Math.PI / 2);
+  g.fillStyle = 'rgba(29,42,38,.55)'; g.font = `600 17px ${SANS}`; g.textAlign = 'center';
+  if ('letterSpacing' in g) g.letterSpacing = '4px';
+  g.fillText('WAANDER STEPS · UN PENSIERO PER OGNI PASSO', 0, 0);
+  if ('letterSpacing' in g) g.letterSpacing = '0px';
+  g.restore();
 
-  // annullo postale
-  const M = { x: 1262, y: 372, r: 92 }, d = new Date(t.created);
-  g.strokeStyle = 'rgba(18,59,58,.82)'; g.fillStyle = 'rgba(18,59,58,.88)';
-  g.lineWidth = 4; g.beginPath(); g.arc(M.x, M.y, M.r, 0, 7); g.stroke();
-  g.lineWidth = 2; g.beginPath(); g.arc(M.x, M.y, M.r - 16, 0, 7); g.stroke();
-  g.textAlign = 'center';
-  let pl = (t.place || 'Waander Steps').toUpperCase(), fs = 24;
-  g.font = `700 ${fs}px "Instrument Sans", sans-serif`;
-  while (g.measureText(pl).width > 136 && fs > 14) { fs--; g.font = `700 ${fs}px "Instrument Sans", sans-serif`; }
-  g.fillText(pl, M.x, M.y - 10);
-  g.font = '600 26px "Instrument Sans", sans-serif';
-  g.fillText(`${pad(d.getDate())}·${pad(d.getMonth() + 1)}·${d.getFullYear()}`, M.x, M.y + 28);
-  g.lineWidth = 3;
-  for (let k = -1.5; k <= 1.5; k++) {
-    g.beginPath();
-    for (let x = M.x + M.r + 8; x <= 1560; x += 4) {
-      const y = M.y + k * 20 + Math.sin((x - M.x) / 14) * 5;
-      x === M.x + M.r + 8 ? g.moveTo(x, y) : g.lineTo(x, y);
+  // francobollo: carta dentellata, verde waander, l'orma e la quota come valore
+  {
+    const SW = 232, SH = 282, pad = 16, st = el('canvas', { width: SW, height: SH }), s = st.getContext('2d');
+    s.fillStyle = '#ffffff'; s.fillRect(0, 0, SW, SH);
+    s.globalCompositeOperation = 'destination-out';
+    const step = 19.5, rr = 6.5;
+    for (let x = step / 2; x < SW; x += step) for (const y of [0, SH]) { s.beginPath(); s.arc(x, y, rr, 0, 7); s.fill(); }
+    for (let y = step / 2; y < SH; y += step) for (const x of [0, SW]) { s.beginPath(); s.arc(x, y, rr, 0, 7); s.fill(); }
+    s.globalCompositeOperation = 'source-over';
+    const I = { x: pad, y: pad, w: SW - pad * 2, h: SH - pad * 2 };
+    s.fillStyle = GREEN; s.fillRect(I.x, I.y, I.w, I.h);
+    s.save(); s.beginPath(); s.rect(I.x, I.y, I.w, I.h); s.clip();
+    s.strokeStyle = 'rgba(255,255,255,.12)'; s.lineWidth = 2;
+    for (let k = -SH; k < SW; k += 9) { s.beginPath(); s.moveTo(k, I.y + I.h); s.lineTo(k + I.h, I.y); s.stroke(); }
+    s.restore();
+    s.strokeStyle = 'rgba(255,255,255,.8)'; s.lineWidth = 2; s.strokeRect(I.x + 7, I.y + 7, I.w - 14, I.h - 14);
+    drawFoot(s, SW / 2, I.y + 108, 132, -6, '#ffffff', ORANGE);
+    s.fillStyle = '#ffffff'; s.textAlign = 'center';
+    let country = 'ITALIA';
+    try { if (t.country && t.country !== 'IT') country = new Intl.DisplayNames(['it'], { type: 'region' }).of(t.country).toUpperCase(); } catch { /* resta Italia */ }
+    s.font = `700 16px ${SANS}`; if ('letterSpacing' in s) s.letterSpacing = '4px';
+    s.fillText(country, SW / 2, I.y + 30);
+    if ('letterSpacing' in s) s.letterSpacing = '0px';
+    s.font = `700 30px ${SANS}`;
+    s.fillText(t.alt != null ? `${t.alt.toLocaleString('it-IT')} m` : (t.country || 'IT'), SW / 2, I.y + I.h - 22);
+    g.save(); g.translate(1424, 206); g.rotate(2.5 * Math.PI / 180);
+    g.shadowColor = 'rgba(40,30,10,.28)'; g.shadowBlur = 10; g.shadowOffsetX = 2; g.shadowOffsetY = 4;
+    g.drawImage(st, -SW / 2, -SH / 2);
+    g.restore();
+  }
+
+  // annullo: doppio cerchio, luogo e nome lungo il bordo, data al centro, onde; inchiostro irregolare
+  {
+    const AW = 620, AH = 300, R = 104, CX = 150, CY = 150, ink = el('canvas', { width: AW, height: AH }), a = ink.getContext('2d');
+    a.strokeStyle = DEEP; a.fillStyle = DEEP;
+    a.lineWidth = 5; a.beginPath(); a.arc(CX, CY, R, 0, 7); a.stroke();
+    a.lineWidth = 2.5; a.beginPath(); a.arc(CX, CY, R - 30, 0, 7); a.stroke();
+    let place = (t.place || 'Waander Steps').toUpperCase(), fs = 23;
+    a.font = `700 ${fs}px ${SANS}`;
+    while (a.measureText(place).width + place.length * 3 > Math.PI * (R - 15) * 0.95 && fs > 13) { fs--; a.font = `700 ${fs}px ${SANS}`; }
+    arcText(a, place, CX, CY, R - 15, true, 3);
+    a.font = `700 17px ${SANS}`;
+    arcText(a, `${Math.abs(t.lat).toFixed(2).replace('.', ',')} ${t.lat >= 0 ? 'N' : 'S'} · ${Math.abs(t.lon).toFixed(2).replace('.', ',')} ${t.lon >= 0 ? 'E' : 'O'}`, CX, CY, R - 15, false, 3);
+    for (const x of [CX - R + 22, CX + R - 22]) { a.beginPath(); a.arc(x, CY, 3.5, 0, 7); a.fill(); }
+    // al centro, come nei timbri veri: giorno e mese grandi, anno e ora sotto, tutto dentro il cerchio interno
+    const fitFont = (txt, px, maxW) => { let f = px; a.font = `400 ${f}px ${TYPE}`; while (a.measureText(txt).width > maxW && f > 12) { f--; a.font = `400 ${f}px ${TYPE}`; } };
+    a.textAlign = 'center';
+    const dm = `${pad(d.getDate())} ${MONTHS[d.getMonth()]}`, yt = `${d.getFullYear()} · ${pad(d.getHours())}.${pad(d.getMinutes())}`;
+    fitFont(dm, 34, 112); a.fillText(dm, CX, CY + 12);
+    a.lineWidth = 2; a.beginPath(); a.moveTo(CX - 50, CY + 24); a.lineTo(CX + 50, CY + 24); a.stroke();
+    fitFont(yt, 18, 112); a.fillText(yt, CX, CY + 46);
+    drawFoot(a, CX, CY - 38, 34, 0, DEEP, PAPER);
+    a.lineWidth = 4; a.lineCap = 'round';
+    for (let k = 0; k < 5; k++) {
+      a.beginPath();
+      for (let x = CX + R + 14; x <= AW - 10; x += 3) {
+        const y = CY - 64 + k * 32 + Math.sin((x - CX) / 17) * 7;
+        x === CX + R + 14 ? a.moveTo(x, y) : a.lineTo(x, y);
+      }
+      a.stroke();
     }
-    g.stroke();
+    // l'inchiostro non prende dappertutto
+    a.globalCompositeOperation = 'destination-out';
+    for (let k = 0; k < 2600; k++) { a.globalAlpha = 0.25 + rnd() * 0.75; a.beginPath(); a.arc(rnd() * AW, rnd() * AH, 0.6 + rnd() * 2.2, 0, 7); a.fill(); }
+    a.globalAlpha = 0.5;
+    for (let k = 0; k < 6; k++) { a.beginPath(); a.arc(rnd() * AW, rnd() * AH, 10 + rnd() * 26, 0, 7); a.fill(); }
+    a.globalAlpha = 1; a.globalCompositeOperation = 'source-over';
+    g.save(); g.translate(1150, 330); g.rotate(-9 * Math.PI / 180); g.globalAlpha = 0.86; g.globalCompositeOperation = 'multiply';
+    g.drawImage(ink, -CX, -CY);
+    g.restore();
   }
 
-  // testo scritto a mano, con righe
-  const T = { x: 950, y: 520, w: 590, bottom: H - 120 };
-  let size = 56, lines, lh;
-  do { g.font = `700 ${size}px Caveat, cursive`; lines = wrap(g, t.text, T.w); lh = Math.round(size * 1.18); size -= 4; }
-  while (T.y + lines.length * lh > T.bottom && size > 30);
-  g.textAlign = 'left';
-  g.strokeStyle = 'rgba(26,43,42,.13)'; g.lineWidth = 2;
-  const rows = Math.max(lines.length, Math.floor((T.bottom - T.y) / lh));
-  for (let i = 0; i < rows; i++) { const y = T.y + i * lh + 12; g.beginPath(); g.moveTo(T.x, y); g.lineTo(T.x + T.w, y); g.stroke(); }
-  g.fillStyle = INK;
-  lines.forEach((ln, i) => g.fillText(ln, T.x, T.y + i * lh));
+  // il pensiero, scritto a mano su righe leggere
+  const T = { x: 958, y: 540, w: 586, bottom: 790 };
+  let size = 54, lines, lh;
+  do { g.font = `700 ${size}px Caveat, cursive`; lines = wrap(g, t.text, T.w); lh = Math.round(size * 1.15); size -= 3; }
+  while (T.y + (lines.length - 1) * lh > T.bottom && size > 28);
+  g.strokeStyle = 'rgba(29,42,38,.12)'; g.lineWidth = 2;
+  for (let y = T.y + 12; y <= T.bottom + 14; y += lh) { g.beginPath(); g.moveTo(T.x, y); g.lineTo(T.x + T.w, y); g.stroke(); }
+  g.fillStyle = INK; g.textAlign = 'left';
+  lines.forEach((ln, k) => g.fillText(ln, T.x, T.y + k * lh));
 
-  // piede
-  g.font = '600 22px "Instrument Sans", sans-serif'; g.fillStyle = 'rgba(26,43,42,.7)';
-  g.fillText(coordStr(t), T.x, H - 70);
-  g.textAlign = 'right'; g.fillText(APP, T.x + T.w, H - 70); g.textAlign = 'left';
+  // l'indirizzo: le coordinate, scritte a macchina, sono il cuore della cartolina
+  const A = { x: 958, w: 586 };
+  const [la, lo] = coordParts(t);
+  g.strokeStyle = 'rgba(29,42,38,.45)'; g.lineWidth = 2;
+  for (const y of [912, 966, 1012]) { g.beginPath(); g.moveTo(A.x, y); g.lineTo(A.x + A.w, y); g.stroke(); }
+  g.fillStyle = 'rgba(29,42,38,.55)'; g.font = `700 15px ${SANS}`;
+  if ('letterSpacing' in g) g.letterSpacing = '3px';
+  g.fillText('QUI', A.x, 852);
+  if ('letterSpacing' in g) g.letterSpacing = '0px';
+  g.fillStyle = INK; g.font = `400 44px ${TYPE}`;
+  g.fillText(la, A.x, 902);
+  g.textAlign = 'right'; g.fillText(lo, A.x + A.w, 902); g.textAlign = 'left';
+  g.font = `400 27px ${TYPE}`;
+  const where = [t.place, t.alt != null ? `${t.alt.toLocaleString('it-IT')} m s.l.m.` : null].filter(Boolean).join(' · ');
+  g.fillText(where || 'un posto senza nome', A.x, 956);
+  g.fillStyle = 'rgba(29,42,38,.7)'; g.font = `400 22px ${TYPE}`;
+  g.fillText(`${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}  ${pad(d.getHours())}.${pad(d.getMinutes())}`, A.x, 1003);
+  g.textAlign = 'right'; g.fillText('waander.it', A.x + A.w, 1003); g.textAlign = 'left';
 
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
   const name = `cartolina-${t.created.slice(0, 10)}.jpg`;
@@ -639,6 +733,24 @@ function openMenu() {
     el('p', { class: 'muted', style: 'margin-top:14px', text: 'Mappe © OpenStreetMap. Luoghi: Nominatim. Quote: Open-Meteo.' })));
 }
 $('#menuBtn').addEventListener('click', openMenu);
+
+/* ---------- la scheda dell'app, dal logo ---------- */
+function openAbout() {
+  const cfg = window.HT_CONFIG || {};
+  const donate = typeof cfg.donateUrl === 'string' && /^https:\/\//.test(cfg.donateUrl) ? cfg.donateUrl : null;
+  openSheet(el('div', { class: 'about' },
+    el('div', { class: 'about-head' },
+      el('img', { src: 'icon-192.png', alt: '', width: 72, height: 72 }),
+      el('div', {}, el('h2', { text: APP }), el('p', { class: 'tag', text: 'Un pensiero per ogni passo.' }))),
+    el('p', { text: 'Lasci una riga e una foto nel punto in cui sei. Quando ripassi di lì, l\'app te li ricorda; e tutte le tue orme finiscono in un diario per ogni anno, «Le mie orme», nel tuo Google Drive.' }),
+    el('p', { text: 'È gratuita, senza pubblicità e senza account da creare. I pensieri non passano da nessun server: stanno nel tuo telefono e nel tuo Drive, e restano tuoi anche senza l\'app.' }),
+    donate ? el('div', { class: 'give' },
+      el('p', { text: 'Se ti fa compagnia nei tuoi cammini, puoi sostenerla con una piccola donazione.' }),
+      el('a', { class: 'btn primary', href: donate, target: '_blank', rel: 'noopener' }, 'Offri un caffè')) : null,
+    el('p', { class: 'muted' }, 'Nasce da ', el('a', { href: 'https://waander.it', target: '_blank', rel: 'noopener' }, 'waander.it'), ', esplorazioni e cammini a piedi.'),
+    el('p', { class: 'muted', text: 'Versione 0.9 · dicembre 2026 · Mappe © OpenStreetMap, OpenTopoMap, Esri.' })));
+}
+$('#brandBtn').addEventListener('click', openAbout);
 
 /* ---------- avvio ---------- */
 (async () => {

@@ -15,7 +15,9 @@ const dayFmt = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'long',
 const monthFmt = new Intl.DateTimeFormat('it-IT', { month: 'long', year: 'numeric' });
 const timeFmt = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit' });
 const byDate = list => list.slice().sort((a, b) => a.created.localeCompare(b.created));
-const mapsLink = t => `https://www.google.com/maps?q=${t.lat},${t.lon}`;
+/* link a Google Maps nel percorso, senza "?q=": la conversione in documento Google toglieva i parametri */
+const ll = t => `${Number(t.lat).toFixed(6)},${Number(t.lon).toFixed(6)}`;
+const mapsLink = t => `https://www.google.com/maps/place/${ll(t)}/@${ll(t)},16z`;
 const altTxt = t => t.alt != null ? `${Number(t.alt).toLocaleString('it-IT')}\u00a0m` : null;
 
 /* "2026-12-01 09.42 Martinengo – Il campanile che galleggia…" */
@@ -42,7 +44,7 @@ function docHTML(list, opts = {}) {
   const all = byDate(list), now = new Date();
   const parts = [
     '<html><head><meta charset="utf-8"></head><body>',
-    '<h1>Le mie orme</h1>',
+    `<h1>Le mie orme${opts.year ? ' ' + esc(opts.year) : ''}</h1>`,
     `<p><i>Diario di Waander Steps · ${all.length} ${all.length === 1 ? 'pensiero' : 'pensieri'} · aggiornato il ${esc(dayFmt.format(now))} alle ${esc(timeFmt.format(now))}</i></p>`,
     '<p>Questo documento si aggiorna da solo a ogni sincronizzazione. Le foto sono nella stessa cartella, con lo stesso nome del pensiero.</p>'
   ];
@@ -96,7 +98,9 @@ h2{font-size:20px;margin:28px 0 10px;text-transform:capitalize}
 .when{font-size:14px;color:var(--muted)}
 .txt{margin:4px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
 .foot{background:none;border:0}
-.foot svg{width:36px;height:36px;overflow:visible;filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))}
+.foot .disc{display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:#fff;border:3px solid #fc6400;box-shadow:0 2px 6px rgba(0,0,0,.35);box-sizing:border-box}
+.foot.ph .disc{border-color:#00bd8c}
+.foot svg{width:32px;height:32px;display:block}
 .pop img{width:220px;max-width:100%;border-radius:8px;display:block;margin-bottom:6px}
 .pop p{margin:2px 0}
 footer{color:var(--muted);font-size:14px;padding:0 max(5vw,16px) 32px;max-width:1100px;margin:0 auto}
@@ -111,8 +115,8 @@ footer{color:var(--muted);font-size:14px;padding:0 max(5vw,16px) 32px;max-width:
 <script>
 (function(){
 var DATA=${json};
-var FA='${footSVG({ fill: ORANGE, toes: CREAM, stroke: '#fff' })}';
-var FP='${footSVG({ fill: ORANGE, toes: DEEP, stroke: '#fff' })}';
+var FA='${footSVG({ fill: ORANGE, toes: CREAM })}';
+var FP='${footSVG({ fill: ORANGE, toes: GREEN })}';
 var day=new Intl.DateTimeFormat('it-IT',{day:'numeric',month:'long',year:'numeric'});
 var hm=new Intl.DateTimeFormat('it-IT',{hour:'2-digit',minute:'2-digit'});
 var mon=new Intl.DateTimeFormat('it-IT',{month:'long',year:'numeric'});
@@ -126,7 +130,7 @@ if(window.L){
   L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png',{maxZoom:19,subdomains:'abcd',attribution:'© OpenStreetMap © CARTO'}).addTo(map);
   DATA.forEach(function(p,i){
     var a=(i*37%50)-25;
-    var ic=L.divIcon({className:'foot'+(p.photo?' ph':''),html:'<svg viewBox="0 0 100 100" style="transform:rotate('+a+'deg)">'+(p.photo?FP:FA)+'</svg>',iconSize:[36,36],iconAnchor:[18,18]});
+    var ic=L.divIcon({className:'foot'+(p.photo?' ph':''),html:'<span class="disc"><svg viewBox="0 0 100 100" style="transform:rotate('+a+'deg)">'+(p.photo?FP:FA)+'</svg></span>',iconSize:[44,44],iconAnchor:[22,22]});
     var box=el('div','pop');
     if(p.photo){var im=el('img');im.src=p.photo;im.alt='';im.onerror=function(){im.remove();};box.appendChild(im);}
     box.appendChild(el('p','when',when(p)));box.appendChild(el('p',null,p.text));
