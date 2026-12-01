@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Waander Steps</title>
+<meta name="description" content="Un pensiero per ogni passo: una riga, una foto, un punto sulla mappa.">
+<meta name="theme-color" content="#0b5e4a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=Instrument+Sans:wght@400;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <svg viewBox="0 0 100 100" aria-hidden="true"><g transform="rotate(-10 50 50)"><g fill="#ffffff"><rect x="22" y="10" width="56" height="44" rx="22"></rect><path d="M31 46L23 60L42 51Z"></path><ellipse cx="52" cy="80" rx="14" ry="12"></ellipse></g><g fill="#fc6400"><circle cx="34" cy="33" r="4.6"></circle><circle cx="43.5" cy="28.5" r="5.1"></circle><circle cx="53.5" cy="26.5" r="5.6"></circle><circle cx="64.5" cy="28" r="6.4"></circle></g></g></svg>
+    <span>Waander Steps</span>
+  </div>
+  <div class="seg" role="tablist">
+    <button id="tabMap" class="on" role="tab" aria-selected="true">Mappa</button>
+    <button id="tabList" role="tab" aria-selected="false">Elenco</button>
+  </div>
+  <button id="syncBtn" class="icon cloud" hidden aria-label="Google Drive">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 19h10.5a4.5 4.5 0 0 0 .7-8.95A6.5 6.5 0 0 0 5.6 9.2 5 5 0 0 0 7 19z"/></svg><i></i>
+  </button>
+  <button id="menuBtn" class="icon" aria-label="Menu">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+  </button>
+</header>
+
+<main>
+  <div id="map"></div>
+  <section id="list" hidden>
+    <input id="q" type="search" placeholder="Cerca tra parole e luoghi" autocomplete="off">
+    <div id="items"></div>
+  </section>
+  <div id="returnBanner" hidden></div>
+  <div id="aim" hidden aria-hidden="true"><svg viewBox="0 0 100 100"><g transform="rotate(-10 50 50)"><g fill="#00bd8c" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke"><rect x="22" y="10" width="56" height="44" rx="22"></rect><path d="M31 46L23 60L42 51Z"></path><ellipse cx="52" cy="80" rx="14" ry="12"></ellipse></g><g fill="#fc6400"><circle cx="34" cy="33" r="4.6"></circle><circle cx="43.5" cy="28.5" r="5.1"></circle><circle cx="53.5" cy="26.5" r="5.6"></circle><circle cx="64.5" cy="28" r="6.4"></circle></g></g><circle cx="50" cy="62" r="4.2" fill="#fc6400" stroke="#ffffff" stroke-width="2"></circle></svg></div>
+  <button id="allBtn" class="round" aria-label="Tutte le orme sulla mappa">
+    <svg viewBox="0 0 100 100" aria-hidden="true"><g transform="rotate(-10 50 50)"><g fill="currentColor"><rect x="22" y="10" width="56" height="44" rx="22"></rect><path d="M31 46L23 60L42 51Z"></path><ellipse cx="52" cy="80" rx="14" ry="12"></ellipse></g><g fill="#fc6400"><circle cx="34" cy="33" r="4.6"></circle><circle cx="43.5" cy="28.5" r="5.1"></circle><circle cx="53.5" cy="26.5" r="5.6"></circle><circle cx="64.5" cy="28" r="6.4"></circle></g></g></svg>
+  </button>
+  <button id="locBtn" class="round" aria-label="Vai alla mia posizione">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/><circle cx="12" cy="12" r="8" fill="none"/></svg>
+  </button>
+  <button id="addBtn" class="fab">Lascia un pensiero qui</button>
+</main>
+
+<div id="scrim" hidden></div>
+<div id="sheet" class="sheet" hidden role="dialog" aria-modal="true"></div>
+<div id="toast" hidden role="status"></div>
+<input type="file" id="imp" accept="application/json,.json,application/zip,.zip" hidden>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="config.js"></script>
+<script src="book.js"></script>
+<script src="drive.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
