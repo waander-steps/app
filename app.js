@@ -242,7 +242,7 @@ async function compose() {
       acc: pos.accuracy ? Math.round(pos.accuracy) : null,
       altGps: pos.altitude != null ? Math.round(pos.altitude) : null,
       alt: pos.altitude != null ? Math.round(pos.altitude) : null,
-      text: ta.value.trim(), photo, place: null, country: null, enriched: false,
+      text: ta.value.trim(), photo, place: null, country: null, region: undefined, enriched: false,
       fileId: null, photoFileId: null, synced: false
     };
     try { await dbPut(t); } catch { toast('Salvataggio non riuscito'); save.disabled = false; return; }
@@ -254,7 +254,7 @@ async function compose() {
   });
 
   const node = el('div', { class: 'compose' },
-    el('h2', { text: 'Un pensiero, qui' }), status, back,
+    el('h2', { text: 'Il tuo pensiero' }), status, back,
     el('div', { class: 'field' }, ta, count),
     prev,
     el('div', { class: 'row' }, file, pick, save));
@@ -262,7 +262,23 @@ async function compose() {
   const aim = $('#aim'), mapEl = $('#map');
   const visibleY = () => Math.max(40, Math.round((mapEl.clientHeight - sheet.offsetHeight) / 2));
   const aimLatLng = () => map.containerPointToLatLng([mapEl.clientWidth / 2, aimY]);
-  const placeAim = () => { aimY = visibleY(); aim.style.top = (mapEl.getBoundingClientRect().top + aimY) + 'px'; };
+  /* un cartellino sopra l'orma: finché non si trascina la mappa, ricorda che l'orma si mette dove si vuole */
+  const hint = el('div', { class: 'hint', 'aria-hidden': 'true' },
+    el('span', { class: 'arr', text: '←' }), 'Trascina la mappa: l\'orma va dove vuoi', el('span', { class: 'arr', text: '→' }));
+  document.body.append(hint);
+  const placeAim = () => {
+    aimY = visibleY();
+    const top = mapEl.getBoundingClientRect().top + aimY;
+    aim.style.top = top + 'px'; hint.style.top = Math.max(mapEl.getBoundingClientRect().top + 8, top - 96) + 'px';
+  };
+  const dropHint = () => { hint.classList.add('gone'); setTimeout(() => hint.remove(), 400); map.off('dragstart', dropHint); };
+  map.on('dragstart', dropHint);
+  /* un piccolo scarto della mappa, appena arriva il GPS: si vede che si muove */
+  const nudge = () => {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    setTimeout(() => { if (alive) map.panBy([46, 0], { duration: 0.35 }); }, 500);
+    setTimeout(() => { if (alive) map.panBy([-46, 0], { duration: 0.35 }); }, 950);
+  };
   const goTo = (lat, lon, zoom) => {
     map.setView([lat, lon], zoom, { animate: false });
     map.panBy([0, Math.round(mapEl.clientHeight / 2 - aimY)], { animate: false });
@@ -276,14 +292,14 @@ async function compose() {
     const ll = aimLatLng(), d = dist({ lat: ll.lat, lon: ll.lng }, { lat: gps.latitude, lon: gps.longitude });
     back.hidden = d < 15;
     status.textContent = d < 15
-      ? `Posizione presa, precisione ${Math.round(gps.accuracy)} m. Sposta la mappa se l'impronta va messa altrove.`
+      ? `L'orma è dove sei tu (precisione ${Math.round(gps.accuracy)} m). Per metterla altrove, trascina la mappa sotto di lei.`
       : `Impronta spostata di ${d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1).replace('.', ',') + ' km'} dal punto GPS.`;
   };
   back.addEventListener('click', () => { if (gps) goTo(gps.latitude, gps.longitude, Math.max(map.getZoom(), 16)); });
 
   openSheet(node, { noScrim: true, onClose: () => {
     alive = false;
-    aim.hidden = true; ro.disconnect(); map.off('move', onMove);
+    aim.hidden = true; ro.disconnect(); map.off('move', onMove); map.off('dragstart', dropHint); hint.remove();
     if (photoUrl) URL.revokeObjectURL(photoUrl);
   } });
   placeAim(); aim.hidden = false; ro.observe(sheet); map.on('move', onMove);
@@ -294,7 +310,7 @@ async function compose() {
     pos = gps;
     showMe(gps);
     goTo(gps.latitude, gps.longitude, 17);
-    onMove();
+    onMove(); nudge();
   } catch {
     if (!alive) return;
     pos = { latitude: 0, longitude: 0, accuracy: null, altitude: null };
@@ -318,6 +334,7 @@ async function runEnrich() {
         const j = await r.json(), a = j.address || {};
         t.place = a.village || a.town || a.city || a.hamlet || a.municipality || a.county || j.name || null;
         t.country = a.country_code ? a.country_code.toUpperCase() : null;
+        t.region = a.state || a.region || a.province || a.county || null;
       }
     } catch { /* riprova più tardi */ }
     try {
@@ -328,7 +345,8 @@ async function runEnrich() {
       }
     } catch { /* tiene la quota GPS */ }
     t.enriched = t.place != null;
-    t.synced = false;
+    if (t.region === undefined) t.region = null;   // cercata almeno una volta
+    t.synced = false; t.thumb = null;
     await dbPut(t).catch(() => {});
     renderList();
     await wait(1100);
@@ -338,7 +356,7 @@ async function runEnrich() {
 }
 const driveAuto = () => { if (window.HTDrive) window.HTDrive.auto(); };
 window.addEventListener('online', () => {
-  for (const t of thoughts) if (!t.enriched && !enrichQueue.includes(t)) enrichQueue.push(t);
+  for (const t of thoughts) if ((!t.enriched || t.region === undefined) && !enrichQueue.includes(t)) enrichQueue.push(t);
   runEnrich();
 });
 
@@ -347,13 +365,34 @@ function openDetail(t) {
   const actions = el('div', { class: 'row' },
     el('button', { class: 'btn primary', type: 'button', onclick: () => postcard(t) }, 'Manda a un amico'),
     el('button', { class: 'btn ghost', type: 'button', onclick: () => { showView('map'); closeSheet(); map.setView([t.lat, t.lon], 16); } }, 'Sulla mappa'),
+    el('button', { class: 'btn ghost', type: 'button', onclick: () => editText(t, quote, actions) }, 'Correggi'),
     el('button', { class: 'btn danger push', type: 'button', onclick: () => askDelete(t, actions) }, 'Elimina'));
+  const quote = el('blockquote', { text: t.text });
   openSheet(el('div', { class: 'detail' },
     t.photo ? el('img', { class: 'photo', src: photoURL(t), alt: '' }) : null,
-    el('p', { class: 'meta', text: `${fmtDate(t.created)}, ore ${fmtTime(t.created)}` }),
-    el('blockquote', { text: t.text }),
+    el('p', { class: 'meta', text: `${fmtDate(t.created)}, ore ${fmtTime(t.created)}` + (t.edited ? ' · corretto' : '') }),
+    quote,
     el('p', { class: 'muted', text: placeLine(t) }),
     actions));
+}
+/* correggere il testo: la correzione va nel Drive, nel nome dei file, nel diario e negli altri dispositivi */
+function editText(t, quote, actions) {
+  const ta = el('textarea', { class: 'edit', maxlength: MAX_CHARS, rows: 4 });
+  ta.value = t.text;
+  const count = el('span', { class: 'count', text: `${ta.value.length}/${MAX_CHARS}` });
+  const ok = el('button', { class: 'btn primary', type: 'button' }, 'Salva la correzione');
+  ta.addEventListener('input', () => { count.textContent = `${ta.value.length}/${MAX_CHARS}`; ok.disabled = !ta.value.trim(); });
+  ok.addEventListener('click', async () => {
+    const v = ta.value.trim();
+    if (!v || v === t.text) { openDetail(t); return; }
+    t.text = v; t.edited = new Date().toISOString(); t.synced = false; t.thumb = null;
+    try { await dbPut(t); } catch { toast('Salvataggio non riuscito'); return; }
+    renderPins(); renderList(); openDetail(t); toast('Corretto.');
+    driveAuto();
+  });
+  quote.replaceWith(el('div', { class: 'field' }, ta, count));
+  actions.replaceChildren(ok, el('button', { class: 'btn ghost', type: 'button', onclick: () => openDetail(t) }, 'Annulla'));
+  ta.focus();
 }
 function askDelete(t, actions) {
   actions.replaceChildren(
@@ -412,9 +451,109 @@ const coordParts = t => [
   `${Math.abs(t.lon).toFixed(5).replace('.', ',')}° ${t.lon >= 0 ? 'E' : 'O'}`
 ];
 
-async function postcard(t) {
-  openSheet(el('div', { class: 'detail' }, el('p', { class: 'muted', text: 'Preparo la cartolina…' })), { tall: true });
-  try { await Promise.all([document.fonts.load('700 56px Caveat'), document.fonts.load('600 24px "Instrument Sans"'), document.fonts.load('40px "Special Elite"')]); } catch { /* font di sistema */ }
+const CARD_V = 3;   // cambia quando cambia il disegno: le miniature vecchie si rifanno
+const cardKey = t => [CARD_V, t.text, t.place || '', t.region || '', t.country || '', t.alt ?? '', t.photo ? t.photo.size : 0].join('|');
+let fontsReady = null;
+const loadFonts = () => fontsReady || (fontsReady = Promise.all([document.fonts.load('700 56px Caveat'), document.fonts.load('600 24px "Instrument Sans"'),
+  document.fonts.load('700 24px "Instrument Sans"'), document.fonts.load('40px "Special Elite"')]).catch(() => {}));
+
+/* il francobollo: carta dentellata, un paesaggio che dipende dal punto e dalla quota, la regione in alto, il logo con il nome e la quota come valore */
+function drawStamp(t) {
+  const SW = 240, SH = 300, PD = 15, GREEN = '#00bd8c', ORANGE = '#fc6400', DEEP = '#0b5e4a', SANS = '"Instrument Sans", sans-serif';
+  const st = el('canvas', { width: SW, height: SH }), s = st.getContext('2d');
+  s.fillStyle = '#ffffff'; s.fillRect(0, 0, SW, SH);
+  s.globalCompositeOperation = 'destination-out';
+  const step = 19.5, rr = 6.5;
+  for (let x = step / 2; x < SW; x += step) for (const y of [0, SH]) { s.beginPath(); s.arc(x, y, rr, 0, 7); s.fill(); }
+  for (let y = step / 2; y < SH; y += step) for (const x of [0, SW]) { s.beginPath(); s.arc(x, y, rr, 0, 7); s.fill(); }
+  s.globalCompositeOperation = 'source-over';
+  const I = { x: PD, y: PD, w: SW - PD * 2, h: SH - PD * 2 };
+  // lo stesso posto dà sempre lo stesso paesaggio
+  let sd = (Math.abs(Math.round(t.lat * 500) * 7919 + Math.round(t.lon * 500) * 104729) % 2147483646) + 1;
+  const r = () => (sd = sd * 16807 % 2147483647) / 2147483647;
+  const alt = t.alt ?? 400;
+  s.save(); s.beginPath(); s.rect(I.x, I.y, I.w, I.h); s.clip();
+  const sky = s.createLinearGradient(0, I.y, 0, I.y + I.h * 0.7);
+  sky.addColorStop(0, GREEN); sky.addColorStop(1, '#a6ecd6');
+  s.fillStyle = sky; s.fillRect(I.x, I.y, I.w, I.h);
+  // sole
+  // (il tratteggio da incisione sul cielo arriva dopo il sole, così passa anche sopra di lui)
+  // un profilo di creste per spostamento del punto medio
+  const ridge = (rough, amp) => {
+    const n = 65, a = new Array(n).fill(0);
+    a[0] = r(); a[n - 1] = r();
+    for (let size = n - 1, k = 1; size > 1; size /= 2, k *= rough) {
+      for (let i = size / 2; i < n; i += size) a[i] = (a[i - size / 2] + a[i + size / 2]) / 2 + (r() - 0.5) * k;
+    }
+    const lo = Math.min(...a), hi = Math.max(...a);
+    return a.map(v => (v - lo) / (hi - lo || 1) * amp);
+  };
+  const layer = (base, prof, fill) => {
+    s.beginPath(); s.moveTo(I.x, I.y + I.h);
+    prof.forEach((v, i) => s.lineTo(I.x - 4 + i * (I.w + 8) / (prof.length - 1), base - v));
+    s.lineTo(I.x + I.w, I.y + I.h); s.closePath(); s.fillStyle = fill; s.fill();
+  };
+  const sea = alt <= 25, high = alt >= 1800, hills = alt < 600;
+  const A = sea ? [0, 0, 0] : hills ? [34, 24, 14] : high ? [112, 64, 28] : [86, 52, 24];
+  const far = ridge(high ? 0.56 : 0.5, A[0]), mid = ridge(0.5, A[1]), front = ridge(0.45, A[2]);
+  // il sole sta dove le creste lontane sono più basse, così non finisce dietro la cima
+  let best = 16, bv = Infinity;
+  for (let i = 12; i <= 52; i += 4) { const v = far[i - 4] + far[i] + far[i + 4]; if (v < bv) { bv = v; best = i; } }
+  const sunX = I.x - 4 + best * (I.w + 8) / 64, sunY = sea ? I.y + 128 : I.y + 172 - A[0] * 0.55 - 30;
+  s.fillStyle = ORANGE; s.beginPath(); s.arc(sunX, Math.max(I.y + 82, sunY), 22, 0, 7); s.fill();
+  s.strokeStyle = 'rgba(255,255,255,.22)'; s.lineWidth = 1.2;
+  for (let y = I.y + 2; y < I.y + I.h * 0.75; y += 4) { s.beginPath(); s.moveTo(I.x, y); s.lineTo(I.x + I.w, y); s.stroke(); }
+  if (sea) {
+    const hz = I.y + 168;
+    s.fillStyle = '#119c7e'; s.fillRect(I.x, hz, I.w, I.h);
+    s.strokeStyle = 'rgba(255,255,255,.35)'; s.lineWidth = 1.5;
+    for (let y = hz + 7, k = 0; y < I.y + I.h - 60; y += 7 + k, k += 1.5) { s.beginPath(); for (let x = I.x; x <= I.x + I.w; x += 4) { const yy = y + Math.sin(x / (6 + k) + k) * 1.4; x === I.x ? s.moveTo(x, yy) : s.lineTo(x, yy); } s.stroke(); }
+    layer(I.y + I.h - 52, ridge(0.4, 10), DEEP);
+  } else {
+    const fb = I.y + 172;
+    layer(fb, far, '#45b290');
+    if (high) {   // neve sulle cime più alte
+      s.save(); s.beginPath(); s.moveTo(I.x, I.y + I.h);
+      far.forEach((v, i) => s.lineTo(I.x - 4 + i * (I.w + 8) / (far.length - 1), fb - v));
+      s.lineTo(I.x + I.w, I.y + I.h); s.closePath(); s.clip();
+      s.fillStyle = '#ffffff'; s.fillRect(I.x, I.y, I.w, fb - A[0] * 0.58 - I.y);
+      s.restore();
+    }
+    layer(I.y + 196, mid, '#128567');
+    layer(I.y + I.h - 56, front, DEEP);
+  }
+  // tratteggio obliquo sulle creste vicine
+  s.strokeStyle = 'rgba(0,0,0,.10)'; s.lineWidth = 1;
+  for (let k = -I.h; k < I.w; k += 5) { s.beginPath(); s.moveTo(I.x + k, I.y + I.h); s.lineTo(I.x + k + 60, I.y + I.h - 60); s.stroke(); }
+  s.restore();
+  // la cornice bianca sottile, come nei francobolli stampati
+  s.strokeStyle = 'rgba(255,255,255,.85)'; s.lineWidth = 1.6; s.strokeRect(I.x + 6, I.y + 6, I.w - 12, I.h - 12);
+  // in alto la regione (o il paese) e, più piccolo, il paese
+  let nation = null;
+  try { if (t.country) nation = new Intl.DisplayNames(['it'], { type: 'region' }).of(t.country); } catch { /* nulla */ }
+  if (!nation) nation = t.country ? t.country : 'Italia';
+  const title = (t.region || nation).toUpperCase(), sub = t.region ? nation.toUpperCase() : null;
+  const ls = v => { if ('letterSpacing' in s) s.letterSpacing = v; };
+  s.fillStyle = '#ffffff'; s.textAlign = 'center';
+  let fs = 19; ls('3px'); s.font = `700 ${fs}px ${SANS}`;
+  while (s.measureText(title).width > I.w - 30 && fs > 11) { fs--; s.font = `700 ${fs}px ${SANS}`; }
+  s.fillText(title, SW / 2 + 1.5, I.y + 34);
+  if (sub) { ls('3px'); s.font = `600 11px ${SANS}`; s.fillText(sub, SW / 2 + 1.5, I.y + 52); }
+  // in basso: il logo con il nome sotto, e la quota come valore del francobollo
+  drawFoot(s, I.x + 62, I.y + I.h - 44, 40, -4, '#ffffff', ORANGE);
+  ls('1.5px'); s.font = `700 10px ${SANS}`; s.fillText('WAANDER STEPS', I.x + 64, I.y + I.h - 14);
+  ls('0px');
+  if (t.alt != null) {
+    s.textAlign = 'right'; s.font = `700 25px ${SANS}`;
+    s.fillText(`${t.alt.toLocaleString('it-IT')}`, I.x + I.w - 14, I.y + I.h - 30);
+    s.font = `600 12px ${SANS}`; ls('1px'); s.fillText('METRI', I.x + I.w - 14, I.y + I.h - 13); ls('0px');
+  }
+  return st;
+}
+
+/* disegna la cartolina intera e restituisce il canvas */
+async function renderCard(t) {
+  await loadFonts();
   const W = 1600, H = 1080, INK = '#1d2a26', DEEP = '#0b5e4a', GREEN = '#00bd8c', ORANGE = '#fc6400', PAPER = '#fbf7ee';
   const TYPE = '"Special Elite", "Courier New", monospace', SANS = '"Instrument Sans", sans-serif';
   const c = el('canvas', { width: W, height: H }), g = c.getContext('2d');
@@ -458,36 +597,14 @@ async function postcard(t) {
   g.save(); g.translate(904, H / 2); g.rotate(-Math.PI / 2);
   g.fillStyle = 'rgba(29,42,38,.55)'; g.font = `600 17px ${SANS}`; g.textAlign = 'center';
   if ('letterSpacing' in g) g.letterSpacing = '4px';
-  g.fillText('WAANDER STEPS · UN PENSIERO PER OGNI PASSO', 0, 0);
+  g.fillText('UN PENSIERO PER OGNI PASSO', 0, 0);
   if ('letterSpacing' in g) g.letterSpacing = '0px';
   g.restore();
 
-  // francobollo: carta dentellata, verde waander, l'orma e la quota come valore
+  // francobollo: un paesaggio inciso, diverso per ogni luogo, con la regione e la quota come valore
   {
-    const SW = 232, SH = 282, pad = 16, st = el('canvas', { width: SW, height: SH }), s = st.getContext('2d');
-    s.fillStyle = '#ffffff'; s.fillRect(0, 0, SW, SH);
-    s.globalCompositeOperation = 'destination-out';
-    const step = 19.5, rr = 6.5;
-    for (let x = step / 2; x < SW; x += step) for (const y of [0, SH]) { s.beginPath(); s.arc(x, y, rr, 0, 7); s.fill(); }
-    for (let y = step / 2; y < SH; y += step) for (const x of [0, SW]) { s.beginPath(); s.arc(x, y, rr, 0, 7); s.fill(); }
-    s.globalCompositeOperation = 'source-over';
-    const I = { x: pad, y: pad, w: SW - pad * 2, h: SH - pad * 2 };
-    s.fillStyle = GREEN; s.fillRect(I.x, I.y, I.w, I.h);
-    s.save(); s.beginPath(); s.rect(I.x, I.y, I.w, I.h); s.clip();
-    s.strokeStyle = 'rgba(255,255,255,.12)'; s.lineWidth = 2;
-    for (let k = -SH; k < SW; k += 9) { s.beginPath(); s.moveTo(k, I.y + I.h); s.lineTo(k + I.h, I.y); s.stroke(); }
-    s.restore();
-    s.strokeStyle = 'rgba(255,255,255,.8)'; s.lineWidth = 2; s.strokeRect(I.x + 7, I.y + 7, I.w - 14, I.h - 14);
-    drawFoot(s, SW / 2, I.y + 108, 132, -6, '#ffffff', ORANGE);
-    s.fillStyle = '#ffffff'; s.textAlign = 'center';
-    let country = 'ITALIA';
-    try { if (t.country && t.country !== 'IT') country = new Intl.DisplayNames(['it'], { type: 'region' }).of(t.country).toUpperCase(); } catch { /* resta Italia */ }
-    s.font = `700 16px ${SANS}`; if ('letterSpacing' in s) s.letterSpacing = '4px';
-    s.fillText(country, SW / 2, I.y + 30);
-    if ('letterSpacing' in s) s.letterSpacing = '0px';
-    s.font = `700 30px ${SANS}`;
-    s.fillText(t.alt != null ? `${t.alt.toLocaleString('it-IT')} m` : (t.country || 'IT'), SW / 2, I.y + I.h - 22);
-    g.save(); g.translate(1424, 206); g.rotate(2.5 * Math.PI / 180);
+    const st = drawStamp(t), SW = st.width, SH = st.height;
+    g.save(); g.translate(1420, 212); g.rotate(2.5 * Math.PI / 180);
     g.shadowColor = 'rgba(40,30,10,.28)'; g.shadowBlur = 10; g.shadowOffsetX = 2; g.shadowOffsetY = 4;
     g.drawImage(st, -SW / 2, -SH / 2);
     g.restore();
@@ -515,10 +632,10 @@ async function postcard(t) {
     fitFont(yt, 18, 112); a.fillText(yt, CX, CY + 46);
     drawFoot(a, CX, CY - 38, 34, 0, DEEP, PAPER);
     a.lineWidth = 4; a.lineCap = 'round';
-    for (let k = 0; k < 5; k++) {
+    for (let k = 0; k < 4; k++) {
       a.beginPath();
       for (let x = CX + R + 14; x <= AW - 10; x += 3) {
-        const y = CY - 64 + k * 32 + Math.sin((x - CX) / 17) * 7;
+        const y = CY - 48 + k * 32 + Math.sin((x - CX) / 17) * 7;
         x === CX + R + 14 ? a.moveTo(x, y) : a.lineTo(x, y);
       }
       a.stroke();
@@ -529,13 +646,13 @@ async function postcard(t) {
     a.globalAlpha = 0.5;
     for (let k = 0; k < 6; k++) { a.beginPath(); a.arc(rnd() * AW, rnd() * AH, 10 + rnd() * 26, 0, 7); a.fill(); }
     a.globalAlpha = 1; a.globalCompositeOperation = 'source-over';
-    g.save(); g.translate(1150, 330); g.rotate(-9 * Math.PI / 180); g.globalAlpha = 0.86; g.globalCompositeOperation = 'multiply';
+    g.save(); g.translate(1150, 246); g.rotate(-6 * Math.PI / 180); g.globalAlpha = 0.86; g.globalCompositeOperation = 'multiply';
     g.drawImage(ink, -CX, -CY);
     g.restore();
   }
 
   // il pensiero, scritto a mano su righe leggere
-  const T = { x: 958, y: 540, w: 586, bottom: 790 };
+  const T = { x: 958, y: 500, w: 586, bottom: 790 };
   let size = 54, lines, lh;
   do { g.font = `700 ${size}px Caveat, cursive`; lines = wrap(g, t.text, T.w); lh = Math.round(size * 1.15); size -= 3; }
   while (T.y + (lines.length - 1) * lh > T.bottom && size > 28);
@@ -563,6 +680,24 @@ async function postcard(t) {
   g.fillText(`${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}  ${pad(d.getHours())}.${pad(d.getMinutes())}`, A.x, 1003);
   g.textAlign = 'right'; g.fillText('waander.it', A.x + A.w, 1003); g.textAlign = 'left';
 
+  return c;
+}
+
+/* una miniatura leggera della cartolina, per il diario: fatta una volta e tenuta finché il pensiero non cambia */
+async function cardThumb(t) {
+  const key = cardKey(t);
+  if (t.thumb && t.thumbKey === key) return t.thumb;
+  const c = await renderCard(t), w = 420, h = Math.round(c.height * w / c.width);
+  const m = el('canvas', { width: w, height: h }), g = m.getContext('2d');
+  g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, w, h);
+  t.thumb = m.toDataURL('image/jpeg', 0.62); t.thumbKey = key;
+  await dbPut(t).catch(() => {});
+  return t.thumb;
+}
+
+async function postcard(t) {
+  openSheet(el('div', { class: 'detail' }, el('p', { class: 'muted', text: 'Preparo la cartolina…' })), { tall: true });
+  const c = await renderCard(t);
   const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
   const name = `cartolina-${t.created.slice(0, 10)}.jpg`;
   const fileObj = new File([blob], name, { type: 'image/jpeg' });
@@ -575,8 +710,68 @@ async function postcard(t) {
         try { await navigator.share({ files: [fileObj], title: APP }); } catch { /* annullato */ }
       } }, 'Spedisci') : null,
       el('button', { class: 'btn ghost', type: 'button', onclick: () => download(blob, name) }, 'Salva immagine'),
-      el('button', { class: 'btn ghost push', type: 'button', onclick: () => openDetail(t) }, 'Indietro'))),
+      el('button', { class: 'btn ghost push', type: 'button', onclick: () => openDetail(t) }, 'Indietro')),
+    cardOffer(t)),
     { tall: true, onClose: () => URL.revokeObjectURL(u) });
+}
+
+/* sotto la cartolina: una volta sola l'invito a sostenere l'app; sopra i 700 metri il modellino 3D */
+const cfgUrl = k => { const v = (window.HT_CONFIG || {})[k]; return typeof v === 'string' && /^https:\/\//.test(v) ? v : null; };
+const lsGet = k => { try { return localStorage.getItem('ht.' + k); } catch { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem('ht.' + k, v); } catch { /* nulla */ } };
+const supportName = () => { const v = (window.HT_CONFIG || {}).supportName; return typeof v === 'string' && v.trim() ? v.trim() : 'il CAI'; };
+const SUPPORT_TEXT = who => `I sentieri che percorri non restano aperti da soli. ${who.charAt(0).toUpperCase() + who.slice(1)} li segna, li ripulisce e li ripara, quasi sempre con il lavoro dei volontari, e si spende per far conoscere e proteggere la montagna.`;
+function cardOffer(t) {
+  const cards = (+lsGet('cards') || 0) + 1; lsSet('cards', String(cards));
+  const support = cfgUrl('supportUrl'), print3d = cfgUrl('print3dUrl');
+  if (support && !lsGet('asked') && cards >= 3 && thoughts.length >= 5) {
+    lsSet('asked', new Date().toISOString());
+    const box = el('div', { class: 'give' },
+      el('p', {}, el('strong', { text: 'Waander Steps è un regalo, e non chiede niente per sé.' }), ' Se vuoi ringraziare, restituisci qualcosa alla montagna.'),
+      el('p', { text: SUPPORT_TEXT(supportName()) }),
+      el('div', { class: 'row' },
+        el('a', { class: 'btn primary', href: support, target: '_blank', rel: 'noopener' }, `Sostieni ${supportName()}`),
+        el('button', { class: 'btn ghost', type: 'button', onclick: () => box.remove() }, 'Non ora')),
+      el('p', { class: 'muted small', text: 'Te lo propongo solo questa volta. Il link resta nella scheda dell\'app, toccando il logo.' }));
+    return box;
+  }
+  if (print3d && t.alt != null && t.alt >= 700) {
+    const q = new URLSearchParams({ luogo: t.place || '', lat: t.lat.toFixed(5), lon: t.lon.toFixed(5), quota: String(t.alt) });
+    return el('div', { class: 'give three' },
+      el('p', {}, el('strong', { text: `${t.alt.toLocaleString('it-IT')} metri.` }), ' Da qui in su la montagna si può anche tenere in mano: un modellino in 3D di questo posto, stampato da waander.'),
+      el('a', { class: 'btn ghost', href: `${print3d}${print3d.includes('?') ? '&' : '?'}${q}`, target: '_blank', rel: 'noopener' }, 'La tua montagna in 3D'));
+  }
+  return null;
+}
+
+/* ---------- installare l'app ---------- */
+let installEvt = null, installOpen = false;
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (installOpen) openInstall(); });
+window.addEventListener('appinstalled', () => { installEvt = null; if (installOpen) closeSheet(); toast('Installata: la trovi tra le app.'); });
+function openInstall() {
+  let body;
+  if (standalone()) body = [el('p', { text: 'È già installata: la stai usando come app.' })];
+  else if (installEvt) body = [
+    el('p', { text: 'Un tocco e Waander Steps compare tra le app del telefono, con la sua icona. Si apre a tutto schermo e funziona anche senza rete.' }),
+    el('button', { class: 'btn primary wide', type: 'button', onclick: async () => {
+      const ev = installEvt; installEvt = null;
+      try { ev.prompt(); const c = await ev.userChoice; if (c.outcome !== 'accepted') openInstall(); } catch { openInstall(); }
+    } }, 'Installa Waander Steps')];
+  else if (isIOS()) body = [
+    el('p', { text: 'Su iPhone si fa in tre tocchi, da Safari:' }),
+    el('ol', {}, el('li', { text: 'tocca Condividi, il quadrato con la freccia in su;' }), el('li', { text: 'scorri e scegli «Aggiungi alla schermata Home»;' }), el('li', { text: 'conferma con «Aggiungi».' })),
+    el('p', { class: 'muted', text: 'Da quel momento la apri dall\'icona, come le altre app.' })];
+  else body = [
+    el('p', { text: 'Dal menu del browser (i tre puntini in alto a destra) scegli «Installa app» oppure «Aggiungi a schermata Home».' }),
+    el('p', { class: 'muted', text: 'Se la voce non c\'è, ricarica la pagina e riprova tra qualche secondo: il browser la offre quando l\'app è pronta.' })];
+  installOpen = true;
+  openSheet(el('div', { class: 'about' },
+    el('div', { class: 'about-head' },
+      el('img', { src: 'icon-192.png', alt: '', width: 56, height: 56 }),
+      el('div', {}, el('h2', { text: 'Mettila sul telefono' }))),
+    ...body), { onClose: () => { installOpen = false; } });
 }
 
 /* ---------- elenco ---------- */
@@ -677,7 +872,7 @@ async function exportAll(btn) {
     zip.file('Le mie orme.kml', B.kml(thoughts));
     zip.file(DATA_FILE, JSON.stringify({ app: APP, version: 2, exported: new Date().toISOString(),
       thoughts: thoughts.map(t => ({ id: t.id, created: t.created, text: t.text, lat: t.lat, lon: t.lon, alt: t.alt ?? null, altGps: t.altGps ?? null,
-        acc: t.acc ?? null, place: t.place ?? null, country: t.country ?? null, photoFile: names.get(t.id) || null })) }, null, 1));
+        acc: t.acc ?? null, place: t.place ?? null, country: t.country ?? null, region: t.region ?? null, photoFile: names.get(t.id) || null })) }, null, 1));
     zip.file('Leggimi.txt', 'Le mie orme, esportate da Waander Steps.\n\nApri «Atlante delle mie orme.html» nel browser: mappa, orme e foto insieme.\nLe foto sono nella cartella «foto». «Le mie orme.kml» si apre in Google Earth e Google My Maps.\nPer rimettere tutto nell\'app: Menu → Ripristina, e scegli questo ZIP.\n');
     const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
     const name = `waander-steps-${new Date().toISOString().slice(0, 10)}.zip`;
@@ -691,7 +886,7 @@ async function exportAll(btn) {
 }
 const okThought = raw => raw && typeof raw.id === 'string' && isFinite(raw.lat) && isFinite(raw.lon) && typeof raw.text === 'string' && typeof raw.created === 'string';
 const clean = raw => ({ id: raw.id, created: raw.created, text: raw.text, lat: +raw.lat, lon: +raw.lon, alt: raw.alt ?? null, altGps: raw.altGps ?? null,
-  acc: raw.acc ?? null, place: raw.place ?? null, country: raw.country ?? null, enriched: raw.place != null,
+  acc: raw.acc ?? null, place: raw.place ?? null, country: raw.country ?? null, region: raw.region === undefined ? undefined : raw.region, enriched: raw.place != null,
   fileId: raw.fileId ?? null, photoFileId: raw.photoFileId ?? null, photoName: raw.photoName ?? null, synced: false });
 $('#imp').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -730,25 +925,26 @@ function openMenu() {
     window.HTDrive ? window.HTDrive.menuNode() : null,
     el('button', { class: 'btn ghost wide', type: 'button', onclick: e => exportAll(e.currentTarget) }, 'Esporta tutto (ZIP con atlante e foto)'),
     el('button', { class: 'btn ghost wide', type: 'button', onclick: () => $('#imp').click() }, 'Ripristina da uno ZIP o da un backup'),
+    standalone() ? null : el('button', { class: 'btn ghost wide', type: 'button', onclick: openInstall }, 'Installa sul telefono'),
     el('p', { class: 'muted', style: 'margin-top:14px', text: 'Mappe © OpenStreetMap. Luoghi: Nominatim. Quote: Open-Meteo.' })));
 }
 $('#menuBtn').addEventListener('click', openMenu);
 
 /* ---------- la scheda dell'app, dal logo ---------- */
 function openAbout() {
-  const cfg = window.HT_CONFIG || {};
-  const donate = typeof cfg.donateUrl === 'string' && /^https:\/\//.test(cfg.donateUrl) ? cfg.donateUrl : null;
+  const support = cfgUrl('supportUrl'), print3d = cfgUrl('print3dUrl');
   openSheet(el('div', { class: 'about' },
     el('div', { class: 'about-head' },
       el('img', { src: 'icon-192.png', alt: '', width: 72, height: 72 }),
       el('div', {}, el('h2', { text: APP }), el('p', { class: 'tag', text: 'Un pensiero per ogni passo.' }))),
     el('p', { text: 'Lasci una riga e una foto nel punto in cui sei. Quando ripassi di lì, l\'app te li ricorda; e tutte le tue orme finiscono in un diario per ogni anno, «Le mie orme», nel tuo Google Drive.' }),
     el('p', { text: 'È gratuita, senza pubblicità e senza account da creare. I pensieri non passano da nessun server: stanno nel tuo telefono e nel tuo Drive, e restano tuoi anche senza l\'app.' }),
-    donate ? el('div', { class: 'give' },
-      el('p', { text: 'Se ti fa compagnia nei tuoi cammini, puoi sostenerla con una piccola donazione.' }),
-      el('a', { class: 'btn primary', href: donate, target: '_blank', rel: 'noopener' }, 'Offri un caffè')) : null,
+    support ? el('div', { class: 'give' },
+      el('p', {}, el('strong', { text: 'Se vuoi ringraziare, restituisci qualcosa alla montagna.' }), ' ' + SUPPORT_TEXT(supportName())),
+      el('a', { class: 'btn primary', href: support, target: '_blank', rel: 'noopener' }, `Sostieni ${supportName()}`)) : null,
+    print3d ? el('p', {}, 'Le montagne dove hai lasciato un\'orma possono diventare un ', el('a', { href: print3d, target: '_blank', rel: 'noopener' }, 'modellino in 3D'), '.') : null,
     el('p', { class: 'muted' }, 'Nasce da ', el('a', { href: 'https://waander.it', target: '_blank', rel: 'noopener' }, 'waander.it'), ', esplorazioni e cammini a piedi.'),
-    el('p', { class: 'muted', text: 'Versione 0.9 · dicembre 2026 · Mappe © OpenStreetMap, OpenTopoMap, Esri.' })));
+    el('p', { class: 'muted', text: 'Versione 1.0 · dicembre 2026 · Mappe © OpenStreetMap, OpenTopoMap, Esri.' })));
 }
 $('#brandBtn').addEventListener('click', openAbout);
 
@@ -763,13 +959,17 @@ $('#brandBtn').addEventListener('click', openAbout);
     add: async t => { await dbPut(t); thoughts.push(t); },
     remove: async t => { await dbDel(t.id); thoughts = thoughts.filter(x => x.id !== t.id); dropURL(t.id); },
     refresh: () => { renderPins(); renderList(); },
-    reopenMenu: () => { if (!sheet.hidden) openMenu(); }
+    reopenMenu: () => { if (!sheet.hidden) openMenu(); },
+    thumb: cardThumb
   };
+  const askInstall = new URLSearchParams(location.search).has('installa');
+  if (askInstall) history.replaceState(null, '', location.pathname + location.hash);
   if (window.HTDrive) window.HTDrive.init();
   if (thoughts.length) map.fitBounds(L.latLngBounds(thoughts.map(t => [t.lat, t.lon])).pad(0.3), { maxZoom: 15 });
-  for (const t of thoughts) if (!t.enriched) enrichQueue.push(t);
+  for (const t of thoughts) if (!t.enriched || t.region === undefined) enrichQueue.push(t);
   runEnrich();
   goToMe(true);
+  if (askInstall) setTimeout(openInstall, 600);
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
   if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();

@@ -103,14 +103,14 @@ function uploadNew(meta, body) {
   const fd = new FormData();
   fd.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
   fd.append('file', body);
-  return api('/files?uploadType=multipart&fields=id', { method: 'POST', raw: fd, base: UP });
+  return api('/files?uploadType=multipart&fields=id,modifiedTime', { method: 'POST', raw: fd, base: UP });
 }
 const updateMedia = (id, body) => api(`/files/${encodeURIComponent(id)}?uploadType=media&fields=id`, { method: 'PATCH', raw: body, base: UP });
 function updateBoth(id, meta, body) {
   const fd = new FormData();
   fd.append('metadata', new Blob([JSON.stringify(meta)], { type: 'application/json' }));
   fd.append('file', body);
-  return api(`/files/${encodeURIComponent(id)}?uploadType=multipart&fields=id`, { method: 'PATCH', raw: fd, base: UP });
+  return api(`/files/${encodeURIComponent(id)}?uploadType=multipart&fields=id,modifiedTime`, { method: 'PATCH', raw: fd, base: UP });
 }
 const rename = (id, meta) => api(`/files/${encodeURIComponent(id)}?fields=id`, { method: 'PATCH', json: meta });
 
@@ -140,7 +140,7 @@ async function listRemote(folder) {
   const q = encodeURIComponent(`'${folder}' in parents and trashed=false and appProperties has { key='ht' and value='thought' }`);
   let out = [], pt = '';
   do {
-    const r = await api(`/files?q=${q}&pageSize=1000&fields=nextPageToken,files(id,appProperties)${pt ? '&pageToken=' + encodeURIComponent(pt) : ''}`);
+    const r = await api(`/files?q=${q}&pageSize=1000&fields=nextPageToken,files(id,modifiedTime,appProperties)${pt ? '&pageToken=' + encodeURIComponent(pt) : ''}`);
     out = out.concat(r.files || []); pt = r.nextPageToken || '';
   } while (pt);
   return out;
@@ -150,7 +150,8 @@ const B = window.HTBook;
 const serialize = t => ({
   app: 'Waander Steps', v: 2, id: t.id, created: t.created, text: t.text,
   lat: t.lat, lon: t.lon, alt: t.alt ?? null, altGps: t.altGps ?? null, acc: t.acc ?? null,
-  place: t.place ?? null, country: t.country ?? null, photoFileId: t.photoFileId ?? null, photoName: t.photoName ?? null
+  place: t.place ?? null, country: t.country ?? null, region: t.region ?? null, edited: t.edited ?? null,
+  photoFileId: t.photoFileId ?? null, photoName: t.photoName ?? null
 });
 const validRemote = d => d && typeof d.text === 'string' && isFinite(d.lat) && isFinite(d.lon) && typeof d.created === 'string';
 
@@ -202,11 +203,12 @@ async function runSync() {
       const body = new Blob([JSON.stringify(serialize(t), null, 1)], { type: 'application/json' });
       let done = false;
       if (t.fileId) {
-        try { await updateBoth(t.fileId, { name: name + '.json', description }, body); done = true; }
+        try { const r = await updateBoth(t.fileId, { name: name + '.json', description }, body); t.rmod = r.modifiedTime || null; done = true; }
         catch (e) { if (e.auth) throw e; if (e.status !== 404) throw e; }
       }
       if (!done) {
-        t.fileId = (await uploadNew({ name: name + '.json', description, mimeType: 'application/json', parents: [folder], appProperties: { ht: 'thought', tid: t.id } }, body)).id;
+        const r = await uploadNew({ name: name + '.json', description, mimeType: 'application/json', parents: [folder], appProperties: { ht: 'thought', tid: t.id } }, body);
+        t.fileId = r.id; t.rmod = r.modifiedTime || null;
       }
       t.synced = true; t.named = true; pushed.add(t.id);
       await HT.save(t);
@@ -216,18 +218,33 @@ async function runSync() {
     const remote = await listRemote(folder);
     const have = new Set(HT.thoughts().map(t => t.id));
     const seen = new Set();
-    let added = 0;
+    let added = 0, changed = 0;
     for (const f of remote) {
       const tid = f.appProperties && f.appProperties.tid;
       if (!tid) continue;
       seen.add(tid);
-      if (have.has(tid)) continue;
+      if (have.has(tid)) {
+        // corretto da un altro dispositivo: il file nel Drive è più recente di quello che conosciamo
+        const t = HT.thoughts().find(x => x.id === tid);
+        if (!t || !t.synced || pushed.has(tid) || !f.modifiedTime) continue;
+        if (!t.rmod) { t.rmod = f.modifiedTime; await HT.save(t); continue; }
+        if (f.modifiedTime <= t.rmod) continue;
+        const d = await api(`/files/${encodeURIComponent(f.id)}?alt=media`);
+        if (validRemote(d)) {
+          Object.assign(t, { text: d.text, place: d.place ?? t.place, country: d.country ?? t.country, alt: d.alt ?? t.alt,
+            region: d.region !== undefined ? d.region : t.region, edited: d.edited ?? t.edited ?? null, thumb: null });
+          if (d.text !== undefined) changed++;
+        }
+        t.rmod = f.modifiedTime; await HT.save(t);
+        continue;
+      }
       const d = await api(`/files/${encodeURIComponent(f.id)}?alt=media`);
       if (!validRemote(d)) continue;
       const t = {
         id: tid, created: d.created, text: d.text, lat: +d.lat, lon: +d.lon,
         alt: d.alt ?? null, altGps: d.altGps ?? null, acc: d.acc ?? null,
-        place: d.place ?? null, country: d.country ?? null, enriched: d.place != null,
+        place: d.place ?? null, country: d.country ?? null, region: d.region !== undefined ? d.region : undefined, edited: d.edited ?? null,
+        enriched: d.place != null, rmod: f.modifiedTime || null,
         fileId: f.id, photoFileId: d.photoFileId || null, photoName: d.photoName || null, photo: null, synced: true, named: (d.v || 1) >= 2
       };
       if (t.photoFileId) { try { t.photo = await api(`/files/${encodeURIComponent(t.photoFileId)}?alt=media`, { blob: true }); } catch (e) { if (e.auth) throw e; } }
@@ -246,7 +263,7 @@ async function runSync() {
     put('last', new Date().toISOString());
     HT.refresh();
     setStatus('ok');
-    if (added || removed) HT.toast([added ? `${added} arrivati dal Drive` : '', removed ? `${removed} tolti` : ''].filter(Boolean).join(', '));
+    if (added || removed || changed) HT.toast([added ? `${added} arrivati dal Drive` : '', changed ? `${changed} ${changed === 1 ? 'corretto' : 'corretti'} altrove` : '', removed ? `${removed} tolti` : ''].filter(Boolean).join(', '));
   } catch (e) {
     if (e && e.auth) { token = null; try { sessionStorage.removeItem('ht.tok'); } catch { /* nulla */ } setStatus('needsauth'); }
     else { console.error(e); setStatus('error'); }
@@ -257,9 +274,10 @@ async function runSync() {
 }
 
 /* il diario: un documento Google per ogni anno, riscritto solo quando cambia qualcosa di quell'anno */
+const thumbsOn = () => (window.HT_CONFIG || {}).diaryThumbs !== false && !get('noThumbs');
 const sigOf = list => {
   let h = 5381;
-  const str = list.map(t => `${t.id}:${t.text.length}:${t.place || ''}:${t.alt ?? ''}:${t.photoFileId || ''}`).sort().join('|');
+  const str = (thumbsOn() ? 'm2|' : '') + list.map(t => `${t.id}:${t.text}:${t.place || ''}:${t.region || ''}:${t.alt ?? ''}:${t.photoFileId || ''}`).sort().join('|');
   for (let k = 0; k < str.length; k++) h = ((h << 5) + h + str.charCodeAt(k)) | 0;
   return list.length + '-' + (h >>> 0).toString(36);
 };
@@ -286,20 +304,35 @@ async function writeBook(folder) {
   const ids = JSON.parse(get('diaries') || '{}'), sigs = JSON.parse(get('bookSig') || '{}');
   for (const y of Object.keys(ids)) if (!years[y]) years[y] = [];   // un anno rimasto vuoto si aggiorna anche lui
   for (const y of Object.keys(years)) {
-    const sig = sigOf(years[y]);
+    let sig = sigOf(years[y]);
     if (ids[y] && sigs[y] === sig) continue;
-    const body = new Blob([B.docHTML(years[y], { year: y })], { type: 'text/html' });
-    let id = ids[y] || await findDiary(folder, y);
-    if (id) {
-      try { await updateMedia(id, body); }
-      catch (e) {
-        if (e.auth) throw e;
-        if (e.status !== 404) { try { await rename(id, { trashed: true }); } catch (e2) { if (e2.auth) throw e2; } }
-        id = null;
-      }
+    // le miniature delle cartoline: fatte una volta sul telefono e tenute; nel documento vanno piccole
+    const thumbs = new Map();
+    if (thumbsOn() && window.HT.thumb) {
+      for (const t of years[y]) { try { thumbs.set(t.id, await window.HT.thumb(t)); } catch { /* senza miniatura */ } }
     }
-    if (!id) id = (await uploadNew({ name: `Le mie orme ${y}`, mimeType: 'application/vnd.google-apps.document',
-      description: `Il diario di Waander Steps per il ${y}: si aggiorna da solo.`, parents: [folder], appProperties: { ht: 'diary', year: String(y) } }, body)).id;
+    const make = withThumbs => new Blob([B.docHTML(years[y], { year: y, thumb: withThumbs ? (t => thumbs.get(t.id) || null) : null })], { type: 'text/html' });
+    const send = async body => {
+      let id = ids[y] || await findDiary(folder, y);
+      if (id) {
+        try { await updateMedia(id, body); return id; }
+        catch (e) {
+          if (e.auth) throw e;
+          if (e.status !== 404) { try { await rename(id, { trashed: true }); } catch (e2) { if (e2.auth) throw e2; } }
+          delete ids[y];
+        }
+      }
+      return (await uploadNew({ name: `Le mie orme ${y}`, mimeType: 'application/vnd.google-apps.document',
+        description: `Il diario di Waander Steps per il ${y}: si aggiorna da solo.`, parents: [folder], appProperties: { ht: 'diary', year: String(y) } }, body)).id;
+    };
+    let id;
+    try { id = await send(make(thumbs.size > 0)); }
+    catch (e) {
+      // se il Drive rifiuta il documento con le immagini, si torna al diario di solo testo e non ci si riprova più
+      if (e.auth || !thumbs.size || !(e.status >= 400 && e.status < 500)) throw e;
+      put('noThumbs', '1'); sig = sigOf(years[y]);
+      id = await send(make(false));
+    }
     ids[y] = id; sigs[y] = sig;
     put('diaries', JSON.stringify(ids)); put('bookSig', JSON.stringify(sigs));
   }

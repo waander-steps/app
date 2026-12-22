@@ -46,7 +46,7 @@ function docHTML(list, opts = {}) {
     '<html><head><meta charset="utf-8"></head><body>',
     `<h1>Le mie orme${opts.year ? ' ' + esc(opts.year) : ''}</h1>`,
     `<p><i>Diario di Waander Steps · ${all.length} ${all.length === 1 ? 'pensiero' : 'pensieri'} · aggiornato il ${esc(dayFmt.format(now))} alle ${esc(timeFmt.format(now))}</i></p>`,
-    '<p>Questo documento si aggiorna da solo a ogni sincronizzazione. Le foto sono nella stessa cartella, con lo stesso nome del pensiero.</p>'
+    '<p>Questo documento si aggiorna da solo a ogni sincronizzazione. Le foto sono nella stessa cartella, con lo stesso nome del pensiero. Per correggere un pensiero usa «Correggi» nell\'app: le modifiche fatte qui si perdono al prossimo aggiornamento.</p>'
   ];
   let month = '';
   for (const t of all) {
@@ -55,8 +55,10 @@ function docHTML(list, opts = {}) {
     const head = [`${dayFmt.format(d)}, ${timeFmt.format(d)}`, t.place, altTxt(t)].filter(Boolean).join(' · ');
     const links = [`<a href="${esc(mapsLink(t))}">Sulla mappa</a>`];
     if (t.photoFileId) links.push(`<a href="https://drive.google.com/file/d/${encodeURIComponent(t.photoFileId)}/view">Foto</a>`);
-    parts.push(`<h3>${esc(head)}</h3>`,
-      `<p>${esc(t.text).replace(/\n/g, '<br>')}</p>`,
+    const th = opts.thumb ? opts.thumb(t) : null;
+    parts.push(`<h3>${esc(head)}</h3>`);
+    if (th && /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(th)) parts.push(`<p><img src="${th}" width="300" height="203" alt="Cartolina"></p>`);
+    parts.push(`<p>${esc(t.text).replace(/\n/g, '<br>')}</p>`,
       `<p><small>${links.join(' · ')}</small></p>`);
   }
   if (!all.length) parts.push('<p>Ancora nessuna orma.</p>');
