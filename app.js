@@ -802,6 +802,7 @@ function showView(v) {
   $('#tabList').classList.toggle('on', list); $('#tabList').setAttribute('aria-selected', String(list));
   $('#locBtn').hidden = list;
   $('#allBtn').hidden = list;
+  $('#addBtn').hidden = list;
   if (!list) setTimeout(() => map.invalidateSize(), 0);
 }
 $('#tabMap').addEventListener('click', () => showView('map'));
