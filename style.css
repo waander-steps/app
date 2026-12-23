@@ -146,3 +146,7 @@ a.btn{text-decoration:none}
 @media (max-width:360px){.hint{white-space:normal;text-align:center;border-radius:14px}}
 textarea.edit{width:100%;font:inherit;font-size:17px;padding:12px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);resize:vertical}
 .about ol{margin:0 0 12px;padding-left:22px}
+input.edit.place{display:block;width:100%;font:inherit;font-size:16px;padding:10px 14px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink);margin-top:4px}
+.field label.small{display:block;margin-top:12px;font-size:13px}
+.three-link{margin:10px 0 0}
+.three-link a{color:var(--pine2);font-weight:600;text-decoration:none}

@@ -66,11 +66,22 @@ function dropURL(id) {
 }
 
 /* ---------- posizione ---------- */
+/* chiede posizioni nuove per qualche secondo e tiene la più precisa: la prima, appena acceso il telefono, può essere sbagliata di chilometri */
 function locate() {
   return new Promise((res, rej) => {
     if (!navigator.geolocation) return rej(new Error('nogeo'));
-    navigator.geolocation.getCurrentPosition(p => res(p.coords), rej,
-      { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+    let best = null, done = false, id = null;
+    const finish = () => {
+      if (done) return; done = true;
+      if (id != null) navigator.geolocation.clearWatch(id);
+      best ? res(best) : rej(new Error('nofix'));
+    };
+    id = navigator.geolocation.watchPosition(p => {
+      if (!best || p.coords.accuracy < best.accuracy) best = p.coords;
+      if (best.accuracy <= 25) finish();
+    }, e => { if (!best) { done = true; if (id != null) navigator.geolocation.clearWatch(id); rej(e); } },
+    { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
+    setTimeout(finish, 12000);
   });
 }
 function dist(a, b) {
@@ -291,8 +302,11 @@ async function compose() {
     if (!gps) return;
     const ll = aimLatLng(), d = dist({ lat: ll.lat, lon: ll.lng }, { lat: gps.latitude, lon: gps.longitude });
     back.hidden = d < 15;
+    const rough = gps.accuracy > 150;
     status.textContent = d < 15
-      ? `L'orma è dove sei tu (precisione ${Math.round(gps.accuracy)} m). Per metterla altrove, trascina la mappa sotto di lei.`
+      ? (rough
+        ? `Posizione approssimativa (±${gps.accuracy >= 1000 ? (gps.accuracy / 1000).toFixed(1).replace('.', ',') + ' km' : Math.round(gps.accuracy) + ' m'}): controlla sulla mappa e, se serve, trascinala sotto l'orma nel punto giusto.`
+        : `L'orma è dove sei tu (precisione ${Math.round(gps.accuracy)} m). Per metterla altrove, trascina la mappa sotto di lei.`)
       : `Impronta spostata di ${d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1).replace('.', ',') + ' km'} dal punto GPS.`;
   };
   back.addEventListener('click', () => { if (gps) goTo(gps.latitude, gps.longitude, Math.max(map.getZoom(), 16)); });
@@ -320,6 +334,27 @@ async function compose() {
 }
 
 /* ---------- luogo e quota, quando c'è rete ---------- */
+/* una cima, un passo, un rifugio o un lago con nome entro 400 m: in montagna dice il luogo meglio del comune */
+async function nearbyFeature(lat, lon) {
+  const q = `[out:json][timeout:8];(node(around:400,${lat},${lon})["natural"~"^(peak|saddle|volcano)$"]["name"];` +
+    `node(around:400,${lat},${lon})["mountain_pass"="yes"]["name"];` +
+    `nwr(around:400,${lat},${lon})["tourism"~"^(alpine_hut|wilderness_hut)$"]["name"];` +
+    `nwr(around:250,${lat},${lon})["natural"="water"]["name"];);out center 12;`;
+  try {
+    const r = await fetch('https://overpass-api.de/api/interpreter', { method: 'POST', body: 'data=' + encodeURIComponent(q),
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+    if (!r.ok) return null;
+    const els = ((await r.json()).elements || []).map(e => {
+      const la = e.lat ?? (e.center && e.center.lat), lo = e.lon ?? (e.center && e.center.lon);
+      const tg = e.tags || {};
+      const rank = tg.natural === 'peak' || tg.natural === 'volcano' ? 0 : tg.mountain_pass === 'yes' || tg.natural === 'saddle' ? 1 : tg.tourism ? 2 : 3;
+      return la == null ? null : { name: tg['name:it'] || tg.name, d: dist({ lat, lon }, { lat: la, lon: lo }), rank };
+    }).filter(Boolean);
+    if (!els.length) return null;
+    els.sort((a, b) => (a.d + a.rank * 120) - (b.d + b.rank * 120));
+    return els[0].name;
+  } catch { return null; }
+}
 const enrichQueue = [];
 let enriching = false;
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -329,12 +364,15 @@ async function runEnrich() {
   while (enrichQueue.length && navigator.onLine) {
     const t = enrichQueue.shift();
     try {
-      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${t.lat}&lon=${t.lon}&zoom=14&accept-language=it`);
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${t.lat}&lon=${t.lon}&zoom=10&accept-language=it`);
       if (r.ok) {
         const j = await r.json(), a = j.address || {};
-        t.place = a.village || a.town || a.city || a.hamlet || a.municipality || a.county || j.name || null;
+        const comune = a.city || a.town || a.village || a.municipality || a.hamlet || a.county || j.name || null;
+        const near = await nearbyFeature(t.lat, t.lon);
+        if (!t.placeEdited) t.place = near || comune;
         t.country = a.country_code ? a.country_code.toUpperCase() : null;
         t.region = a.state || a.region || a.province || a.county || null;
+        t.placeV = 2;
       }
     } catch { /* riprova più tardi */ }
     try {
@@ -356,7 +394,7 @@ async function runEnrich() {
 }
 const driveAuto = () => { if (window.HTDrive) window.HTDrive.auto(); };
 window.addEventListener('online', () => {
-  for (const t of thoughts) if ((!t.enriched || t.region === undefined) && !enrichQueue.includes(t)) enrichQueue.push(t);
+  for (const t of thoughts) if ((!t.enriched || t.region === undefined || (t.placeV !== 2 && !t.placeEdited)) && !enrichQueue.includes(t)) enrichQueue.push(t);
   runEnrich();
 });
 
@@ -373,24 +411,31 @@ function openDetail(t) {
     el('p', { class: 'meta', text: `${fmtDate(t.created)}, ore ${fmtTime(t.created)}` + (t.edited ? ' · corretto' : '') }),
     quote,
     el('p', { class: 'muted', text: placeLine(t) }),
-    actions));
+    actions,
+    (cfgUrl('print3dUrl') && t.alt != null && t.alt >= 700)
+      ? el('p', { class: 'small three-link' }, el('a', { href: `${cfgUrl('print3dUrl')}${cfgUrl('print3dUrl').includes('?') ? '&' : '?'}${new URLSearchParams({ luogo: t.place || '', lat: t.lat.toFixed(5), lon: t.lon.toFixed(5), quota: String(t.alt) })}`, target: '_blank', rel: 'noopener' }, 'Questa montagna in 3D →'))
+      : null));
 }
 /* correggere il testo: la correzione va nel Drive, nel nome dei file, nel diario e negli altri dispositivi */
 function editText(t, quote, actions) {
   const ta = el('textarea', { class: 'edit', maxlength: MAX_CHARS, rows: 4 });
   ta.value = t.text;
+  const pl = el('input', { class: 'edit place', type: 'text', maxlength: 60, placeholder: 'Nome del luogo' });
+  pl.value = t.place || '';
   const count = el('span', { class: 'count', text: `${ta.value.length}/${MAX_CHARS}` });
   const ok = el('button', { class: 'btn primary', type: 'button' }, 'Salva la correzione');
   ta.addEventListener('input', () => { count.textContent = `${ta.value.length}/${MAX_CHARS}`; ok.disabled = !ta.value.trim(); });
   ok.addEventListener('click', async () => {
-    const v = ta.value.trim();
-    if (!v || v === t.text) { openDetail(t); return; }
+    const v = ta.value.trim(), np = pl.value.trim();
+    const placeChanged = np && np !== (t.place || '');
+    if (!v || (v === t.text && !placeChanged)) { openDetail(t); return; }
+    if (placeChanged) { t.place = np; t.placeEdited = true; }
     t.text = v; t.edited = new Date().toISOString(); t.synced = false; t.thumb = null;
     try { await dbPut(t); } catch { toast('Salvataggio non riuscito'); return; }
     renderPins(); renderList(); openDetail(t); toast('Corretto.');
     driveAuto();
   });
-  quote.replaceWith(el('div', { class: 'field' }, ta, count));
+  quote.replaceWith(el('div', { class: 'field' }, ta, count, el('label', { class: 'muted small', text: 'Luogo' }), pl));
   actions.replaceChildren(ok, el('button', { class: 'btn ghost', type: 'button', onclick: () => openDetail(t) }, 'Annulla'));
   ta.focus();
 }
@@ -451,7 +496,7 @@ const coordParts = t => [
   `${Math.abs(t.lon).toFixed(5).replace('.', ',')}° ${t.lon >= 0 ? 'E' : 'O'}`
 ];
 
-const CARD_V = 3;   // cambia quando cambia il disegno: le miniature vecchie si rifanno
+const CARD_V = 4;   // cambia quando cambia il disegno: le miniature vecchie si rifanno
 const cardKey = t => [CARD_V, t.text, t.place || '', t.region || '', t.country || '', t.alt ?? '', t.photo ? t.photo.size : 0].join('|');
 let fontsReady = null;
 const loadFonts = () => fontsReady || (fontsReady = Promise.all([document.fonts.load('700 56px Caveat'), document.fonts.load('600 24px "Instrument Sans"'),
@@ -735,7 +780,9 @@ function cardOffer(t) {
       el('p', { class: 'muted small', text: 'Te lo propongo solo questa volta. Il link resta nella scheda dell\'app, toccando il logo.' }));
     return box;
   }
-  if (print3d && t.alt != null && t.alt >= 700) {
+  const high = (+lsGet('high') || 0) + (t.alt != null && t.alt >= 700 ? 1 : 0);
+  if (t.alt != null && t.alt >= 700) lsSet('high', String(high));
+  if (print3d && t.alt != null && t.alt >= 700 && high % 5 === 1) {
     const q = new URLSearchParams({ luogo: t.place || '', lat: t.lat.toFixed(5), lon: t.lon.toFixed(5), quota: String(t.alt) });
     return el('div', { class: 'give three' },
       el('p', {}, el('strong', { text: `${t.alt.toLocaleString('it-IT')} metri.` }), ' Da qui in su la montagna si può anche tenere in mano: un modellino in 3D di questo posto, stampato da waander.'),
@@ -873,7 +920,7 @@ async function exportAll(btn) {
     zip.file('Le mie orme.kml', B.kml(thoughts));
     zip.file(DATA_FILE, JSON.stringify({ app: APP, version: 2, exported: new Date().toISOString(),
       thoughts: thoughts.map(t => ({ id: t.id, created: t.created, text: t.text, lat: t.lat, lon: t.lon, alt: t.alt ?? null, altGps: t.altGps ?? null,
-        acc: t.acc ?? null, place: t.place ?? null, country: t.country ?? null, region: t.region ?? null, photoFile: names.get(t.id) || null })) }, null, 1));
+        acc: t.acc ?? null, place: t.place ?? null, country: t.country ?? null, region: t.region ?? null, placeEdited: !!t.placeEdited, placeV: t.placeV ?? null, photoFile: names.get(t.id) || null })) }, null, 1));
     zip.file('Leggimi.txt', 'Le mie orme, esportate da Waander Steps.\n\nApri «Atlante delle mie orme.html» nel browser: mappa, orme e foto insieme.\nLe foto sono nella cartella «foto». «Le mie orme.kml» si apre in Google Earth e Google My Maps.\nPer rimettere tutto nell\'app: Menu → Ripristina, e scegli questo ZIP.\n');
     const blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
     const name = `waander-steps-${new Date().toISOString().slice(0, 10)}.zip`;
@@ -887,7 +934,7 @@ async function exportAll(btn) {
 }
 const okThought = raw => raw && typeof raw.id === 'string' && isFinite(raw.lat) && isFinite(raw.lon) && typeof raw.text === 'string' && typeof raw.created === 'string';
 const clean = raw => ({ id: raw.id, created: raw.created, text: raw.text, lat: +raw.lat, lon: +raw.lon, alt: raw.alt ?? null, altGps: raw.altGps ?? null,
-  acc: raw.acc ?? null, place: raw.place ?? null, country: raw.country ?? null, region: raw.region === undefined ? undefined : raw.region, enriched: raw.place != null,
+  acc: raw.acc ?? null, place: raw.place ?? null, country: raw.country ?? null, region: raw.region === undefined ? undefined : raw.region, placeEdited: !!raw.placeEdited, placeV: raw.placeV ?? null, enriched: raw.place != null,
   fileId: raw.fileId ?? null, photoFileId: raw.photoFileId ?? null, photoName: raw.photoName ?? null, synced: false });
 $('#imp').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
@@ -967,7 +1014,7 @@ $('#brandBtn').addEventListener('click', openAbout);
   if (askInstall) history.replaceState(null, '', location.pathname + location.hash);
   if (window.HTDrive) window.HTDrive.init();
   if (thoughts.length) map.fitBounds(L.latLngBounds(thoughts.map(t => [t.lat, t.lon])).pad(0.3), { maxZoom: 15 });
-  for (const t of thoughts) if (!t.enriched || t.region === undefined) enrichQueue.push(t);
+  for (const t of thoughts) if (!t.enriched || t.region === undefined || (t.placeV !== 2 && !t.placeEdited)) enrichQueue.push(t);
   runEnrich();
   goToMe(true);
   if (askInstall) setTimeout(openInstall, 600);
