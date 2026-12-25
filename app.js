@@ -723,7 +723,7 @@ async function renderCard(t) {
   g.fillText(where || 'un posto senza nome', A.x, 956);
   g.fillStyle = 'rgba(29,42,38,.7)'; g.font = `400 22px ${TYPE}`;
   g.fillText(`${pad(d.getDate())}.${pad(d.getMonth() + 1)}.${d.getFullYear()}  ${pad(d.getHours())}.${pad(d.getMinutes())}`, A.x, 1003);
-  g.textAlign = 'right'; g.fillText('waander.it', A.x + A.w, 1003); g.textAlign = 'left';
+  g.textAlign = 'right'; g.fillText('waander.it/steps', A.x + A.w, 1003); g.textAlign = 'left';
 
   return c;
 }
