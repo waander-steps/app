@@ -5,6 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Waander Steps</title>
 <meta name="description" content="Un pensiero per ogni passo: una riga, una foto, un punto sulla mappa.">
+<meta property="og:title" content="Waander Steps · un'orma per te">
+<meta property="og:description" content="Un pensiero lasciato in un luogo, con la sua cartolina. Si apre nel browser, senza installare niente.">
+<meta property="og:image" content="https://waander-steps.github.io/app/icon-512.png">
+<meta property="og:type" content="website">
 <meta name="theme-color" content="#0b5e4a">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -38,10 +42,15 @@
 <main>
   <div id="map"></div>
   <section id="list" hidden>
-    <input id="q" type="search" placeholder="Cerca tra parole e luoghi" autocomplete="off">
+    <input id="q" type="search" placeholder="Cerca tra parole, luoghi e mesi" autocomplete="off">
     <div id="items"></div>
   </section>
   <div id="returnBanner" hidden></div>
+  <div id="who" class="who" hidden role="group" aria-label="Quali orme mostrare">
+    <button type="button" data-w="all" aria-pressed="true">Tutte</button>
+    <button type="button" data-w="mine" aria-pressed="false">Mie</button>
+    <button type="button" data-w="friends" aria-pressed="false">Amici</button>
+  </div>
   <div id="aim" hidden aria-hidden="true"><svg viewBox="0 0 100 100"><g transform="rotate(-10 50 50)"><g fill="#00bd8c" stroke="#ffffff" stroke-width="4" stroke-linejoin="round" paint-order="stroke"><rect x="22" y="10" width="56" height="44" rx="22"></rect><path d="M31 46L23 60L42 51Z"></path><ellipse cx="52" cy="80" rx="14" ry="12"></ellipse></g><g fill="#fc6400"><circle cx="34" cy="33" r="4.6"></circle><circle cx="43.5" cy="28.5" r="5.1"></circle><circle cx="53.5" cy="26.5" r="5.6"></circle><circle cx="64.5" cy="28" r="6.4"></circle></g></g><circle cx="50" cy="62" r="4.2" fill="#fc6400" stroke="#ffffff" stroke-width="2"></circle></svg></div>
   <button id="allBtn" class="round" aria-label="Tutte le orme sulla mappa">
     <svg viewBox="0 0 100 100" aria-hidden="true"><g transform="rotate(-10 50 50)"><g fill="currentColor"><rect x="22" y="10" width="56" height="44" rx="22"></rect><path d="M31 46L23 60L42 51Z"></path><ellipse cx="52" cy="80" rx="14" ry="12"></ellipse></g><g fill="#fc6400"><circle cx="34" cy="33" r="4.6"></circle><circle cx="43.5" cy="28.5" r="5.1"></circle><circle cx="53.5" cy="26.5" r="5.6"></circle><circle cx="64.5" cy="28" r="6.4"></circle></g></g></svg>

@@ -150,3 +150,31 @@ input.edit.place{display:block;width:100%;font:inherit;font-size:16px;padding:10
 .field label.small{display:block;margin-top:12px;font-size:13px}
 .three-link{margin:10px 0 0}
 .three-link a{color:var(--pine2);font-weight:600;text-decoration:none}
+
+/* orme degli amici */
+.foot.friend .disc{border-color:var(--pine)}
+.who{position:fixed;z-index:1100;top:calc(var(--top) + 10px);left:max(12px,env(safe-area-inset-left,0px));display:flex;background:var(--surface);border-radius:999px;padding:3px;box-shadow:0 2px 8px rgba(16,32,31,.25)}
+.who[hidden]{display:none}
+.who button{border:0;background:none;color:var(--ink);padding:8px 14px;min-height:36px;border-radius:999px;font:inherit;font-size:14px;font-weight:600}
+.who button.on{background:var(--pine);color:#fff}
+#list.withwho{padding-top:64px}
+.item.friend{border-color:color-mix(in srgb,var(--sky) 45%,var(--line))}
+.item .nophoto.friend{background:var(--sky)}
+.item .nophoto.friend::after{background:#fff;border-color:var(--pine)}
+.detail .from{margin:0 0 6px;font-weight:700;color:var(--pine);font-size:15px}
+@media (prefers-color-scheme:dark){.detail .from{color:var(--sky)}}
+.detail.arrival .card-img{margin:4px 0 10px}
+.send h3{margin:14px 0 6px;font-size:18px}
+.send input.place{margin-bottom:10px}
+.choice{display:flex;flex-wrap:wrap;gap:8px 18px;margin:2px 0 10px;font-size:15px}
+.choice label{display:flex;align-items:center;gap:6px;min-height:36px}
+.choice input{width:18px;height:18px;accent-color:var(--pine)}
+.linkfield{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);font:13px/1.4 ui-monospace,Menlo,monospace}
+.ok{color:var(--pine);font-weight:600;margin:4px 0 8px}
+@media (prefers-color-scheme:dark){.ok{color:var(--sky)}}
+
+/* elenco per mese */
+#items h4.month{margin:14px 2px 0;font-size:13px;font-weight:700;letter-spacing:.02em;color:var(--muted);border-bottom:1px solid var(--line);padding-bottom:4px}
+#items h4.month:first-child{margin-top:0}
+.detail .note{background:var(--soft,rgba(0,0,0,.04));border-radius:12px;padding:10px 12px;margin:8px 0}
+.detail .note .btn{margin-top:4px}

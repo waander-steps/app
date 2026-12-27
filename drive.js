@@ -6,6 +6,10 @@
 const CLIENT_ID = ((window.HT_CONFIG || {}).googleClientId || '').trim();
 const SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const FOLDER = 'Waander Steps';
+const FFOLDER = 'Orme degli amici';   // sottocartella con le orme ricevute, un file .json ciascuna
+const VOL = 200;
+const DFOLDER = 'Diari';                // i diari in una cartella loro; testi e foto in "Orme 2026", "Orme 2025"…
+const yearOf = t => String(new Date(t.created).getFullYear());                        // oltre 200 orme ricevute il diario degli amici apre un altro volume
 const API = 'https://www.googleapis.com/drive/v3';
 const UP = 'https://www.googleapis.com/upload/drive/v3';
 
@@ -136,11 +140,13 @@ async function ensureFolder() {
   put('folder', id);
   return id !== prev;  // cartella nuova o diversa: i riferimenti vecchi non valgono più
 }
-async function listRemote(folder) {
-  const q = encodeURIComponent(`'${folder}' in parents and trashed=false and appProperties has { key='ht' and value='thought' }`);
+// cerca in tutto il Drive, non solo nella cartella principale: con drive.file l'app vede comunque soltanto i file creati da lei,
+// e così li ritrova anche dopo che sono stati sistemati in sottocartelle
+async function listRemote() {
+  const q = encodeURIComponent(`trashed=false and appProperties has { key='ht' and value='thought' }`);
   let out = [], pt = '';
   do {
-    const r = await api(`/files?q=${q}&pageSize=1000&fields=nextPageToken,files(id,modifiedTime,appProperties)${pt ? '&pageToken=' + encodeURIComponent(pt) : ''}`);
+    const r = await api(`/files?q=${q}&pageSize=1000&fields=nextPageToken,files(id,name,modifiedTime,appProperties,parents)${pt ? '&pageToken=' + encodeURIComponent(pt) : ''}`);
     out = out.concat(r.files || []); pt = r.nextPageToken || '';
   } while (pt);
   return out;
@@ -156,6 +162,12 @@ const serialize = t => ({
 const validRemote = d => d && typeof d.text === 'string' && isFinite(d.lat) && isFinite(d.lon) && typeof d.created === 'string';
 
 function forget(t) {
+  if (t.kind === 'recv') {
+    // un'orma ricevuta si riconosce dal suo id originale: così spariscono anche le eventuali copie doppie nel Drive
+    const ft = JSON.parse(get('ftomb') || '[]'); if (t.oid) ft.push(t.oid);
+    put('ftomb', ft.length ? JSON.stringify(ft) : null);
+    return;
+  }
   const tomb = JSON.parse(get('tomb') || '[]');
   for (const id of [t.fileId, t.photoFileId]) if (id) tomb.push(id);
   put('tomb', tomb.length ? JSON.stringify(tomb) : null);
@@ -174,7 +186,9 @@ async function runSync() {
     const folder = get('folder');
     if (folderChanged) {
       put('diaries', null); put('bookSig', null); put('bookV2', null);
+      put('ffolder', null); put('fdiaries', null); put('fbookSig', null); put('subs', null); put('layout2', null);
       for (const t of HT.thoughts()) { t.fileId = null; t.photoFileId = null; t.photoName = null; t.synced = false; await HT.save(t); }
+      for (const f of HT.friends()) { f.fileId = null; f.synced = false; await HT.save(f); }
     }
 
     // 1. cestina nel Drive ciò che è stato eliminato qui
@@ -196,7 +210,7 @@ async function runSync() {
         catch (e) { if (e.auth) throw e; if (e.status === 404) { t.photoFileId = null; t.photoName = null; } else throw e; }
       }
       if (t.photo && !t.photoFileId) {
-        t.photoFileId = (await uploadNew({ name: name + '.jpg', description, parents: [folder], appProperties: { ht: 'photo', tid: t.id } }, t.photo)).id;
+        t.photoFileId = (await uploadNew({ name: name + '.jpg', description, parents: [await yearFolder(folder, yearOf(t))], appProperties: { ht: 'photo', tid: t.id } }, t.photo)).id;
         t.photoName = name + '.jpg';
         await HT.save(t);
       }
@@ -207,7 +221,7 @@ async function runSync() {
         catch (e) { if (e.auth) throw e; if (e.status !== 404) throw e; }
       }
       if (!done) {
-        const r = await uploadNew({ name: name + '.json', description, mimeType: 'application/json', parents: [folder], appProperties: { ht: 'thought', tid: t.id } }, body);
+        const r = await uploadNew({ name: name + '.json', description, mimeType: 'application/json', parents: [await yearFolder(folder, yearOf(t))], appProperties: { ht: 'thought', tid: t.id } }, body);
         t.fileId = r.id; t.rmod = r.modifiedTime || null;
       }
       t.synced = true; t.named = true; pushed.add(t.id);
@@ -257,13 +271,21 @@ async function runSync() {
       if (t.synced && t.fileId && !seen.has(t.id) && !pushed.has(t.id)) { await HT.remove(t); removed++; }
     }
 
-    // 5. il diario dell'anno, solo se qualcosa di quell'anno è cambiato
+    // 5. le orme degli amici: non si correggono, quindi solo arrivi e orme tolte
+    const fr = await syncFriends(folder);
+
+    // 6. il diario dell'anno, solo se qualcosa di quell'anno è cambiato; e il diario degli amici
     await writeBook(folder);
+    await writeFriendsBook(folder);
+    await starDiaries();
+    // 7. ognuno al suo posto: i diari in "Diari", testi e foto nella cartella del loro anno (anche quelli caricati da un'app non aggiornata)
+    await tidy(folder, remote);
 
     put('last', new Date().toISOString());
     HT.refresh();
     setStatus('ok');
-    if (added || removed || changed) HT.toast([added ? `${added} arrivati dal Drive` : '', changed ? `${changed} ${changed === 1 ? 'corretto' : 'corretti'} altrove` : '', removed ? `${removed} tolti` : ''].filter(Boolean).join(', '));
+    if (added || removed || changed || fr.added || fr.removed) HT.toast([added ? `${added} arrivati dal Drive` : '', changed ? `${changed} ${changed === 1 ? 'corretto' : 'corretti'} altrove` : '', removed ? `${removed} tolti` : '',
+      fr.added ? `${fr.added} ${fr.added === 1 ? 'orma degli amici' : 'orme degli amici'} dal Drive` : '', fr.removed ? `${fr.removed} ${fr.removed === 1 ? 'orma degli amici tolta' : 'orme degli amici tolte'}` : ''].filter(Boolean).join(', '));
   } catch (e) {
     if (e && e.auth) { token = null; try { sessionStorage.removeItem('ht.tok'); } catch { /* nulla */ } setStatus('needsauth'); }
     else { console.error(e); setStatus('error'); }
@@ -282,7 +304,7 @@ const sigOf = list => {
   return list.length + '-' + (h >>> 0).toString(36);
 };
 async function findDiary(folder, year) {
-  const q = encodeURIComponent(`'${folder}' in parents and trashed=false and appProperties has { key='ht' and value='diary' } and appProperties has { key='year' and value='${year}' }`);
+  const q = encodeURIComponent(`trashed=false and appProperties has { key='ht' and value='diary' } and appProperties has { key='year' and value='${year}' }`);
   const r = await api(`/files?q=${q}&fields=files(id)`);
   return r.files && r.files.length ? r.files[0].id : null;
 }
@@ -323,7 +345,7 @@ async function writeBook(folder) {
         }
       }
       return (await uploadNew({ name: `Le mie orme ${y}`, mimeType: 'application/vnd.google-apps.document',
-        description: `Il diario di Waander Steps per il ${y}: si aggiorna da solo.`, parents: [folder], appProperties: { ht: 'diary', year: String(y) } }, body)).id;
+        description: `Il diario di Waander Steps per il ${y}: si aggiorna da solo.`, parents: [await diaryFolder(folder)], starred: true, appProperties: { ht: 'diary', year: String(y) } }, body)).id;
     };
     let id;
     try { id = await send(make(thumbs.size > 0)); }
@@ -338,7 +360,212 @@ async function writeBook(folder) {
   }
 }
 
-const pending = () => (window.HT ? window.HT.thoughts().filter(t => !t.synced).length : 0) + JSON.parse(get('tomb') || '[]').length;
+/* i diari tra gli Speciali del Drive, per trovarli con un tocco: una volta sola per quelli già esistenti */
+async function starDiaries() {
+  if (get('starred')) return;
+  const ids = [...Object.values(JSON.parse(get('diaries') || '{}')), ...Object.values(JSON.parse(get('fdiaries') || '{}'))];
+  for (const id of ids) { try { await rename(id, { starred: true }); } catch (e) { if (e.auth) throw e; } }
+  put('starred', '1');
+}
+/* i link per aprire i diari dall'app */
+const docUrl = id => `https://docs.google.com/document/d/${encodeURIComponent(id)}/edit`;
+function diaryLinks() {
+  const { el } = window.HT;
+  const ids = JSON.parse(get('diaries') || '{}'), fids = JSON.parse(get('fdiaries') || '{}');
+  const years = Object.keys(ids).sort().reverse();
+  const a = (href, text) => el('a', { class: 'btn ghost', href, target: '_blank', rel: 'noopener' }, text);
+  const links = years.map(y => a(docUrl(ids[y]), `Diario ${y}`));
+  Object.keys(fids).sort().forEach(v => links.push(a(docUrl(fids[v]), v === '1' ? 'Orme degli amici' : `Orme degli amici (${v})`)));
+  if (!links.length) return null;
+  return el('div', {}, el('p', { class: 'muted small', text: 'Apri i diari in Google Documenti (con lo stesso account del Drive):' }), el('div', { class: 'row wrap' }, ...links));
+}
+
+/* ---------- le sottocartelle: Diari e una per anno ---------- */
+const subs = () => JSON.parse(get('subs') || '{}');
+const checked = new Set();   // cartelle già verificate in questa sessione
+async function subfolder(folder, key, name, props) {
+  const map = subs();
+  if (map[key] && checked.has(map[key])) return map[key];
+  if (map[key]) {
+    try { const f = await api(`/files/${encodeURIComponent(map[key])}?fields=id,trashed`); if (!f.trashed) { checked.add(map[key]); return map[key]; } }
+    catch (e) { if (e.auth) throw e; }
+  }
+  const cond = Object.entries(props).map(([k, v]) => `appProperties has { key='${k}' and value='${v}' }`).join(' and ');
+  const q = encodeURIComponent(`'${folder}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false and ${cond}`);
+  const r = await api(`/files?q=${q}&orderBy=createdTime&fields=files(id)`);
+  let id = r.files && r.files.length ? r.files[0].id : null;
+  if (!id) id = (await api('/files?fields=id', { method: 'POST', json: { name, mimeType: 'application/vnd.google-apps.folder', parents: [folder], appProperties: props } })).id;
+  const m2 = subs(); m2[key] = id; put('subs', JSON.stringify(m2)); checked.add(id);
+  return id;
+}
+const diaryFolder = folder => subfolder(folder, 'diari', DFOLDER, { ht: 'dfolder' });
+const yearFolder = (folder, y) => subfolder(folder, 'y' + y, `Orme ${y}`, { ht: 'yfolder', year: y });
+async function move(id, to, from) {
+  if (!from || from === to) return;
+  try { await api(`/files/${encodeURIComponent(id)}?addParents=${encodeURIComponent(to)}&removeParents=${encodeURIComponent(from)}&fields=id`, { method: 'PATCH', json: {} }); }
+  catch (e) { if (e.auth) throw e; if (e.status !== 404) throw e; }
+}
+async function listByKind(cond) {
+  const q = encodeURIComponent(`trashed=false and (${cond})`);
+  let out = [], pt = '';
+  do {
+    const r = await api(`/files?q=${q}&pageSize=1000&fields=nextPageToken,files(id,name,appProperties,parents)${pt ? '&pageToken=' + encodeURIComponent(pt) : ''}`);
+    out = out.concat(r.files || []); pt = r.nextPageToken || '';
+  } while (pt);
+  return out;
+}
+/* sposta nelle sottocartelle i file rimasti nella cartella principale. Spostare non cancella niente: il file resta lo stesso */
+async function tidy(folder, remote) {
+  const created = new Map(window.HT.thoughts().map(t => [t.id, t.created]));
+  const year = f => {
+    const tid = f.appProperties && f.appProperties.tid;
+    if (tid && created.has(tid)) return String(new Date(created.get(tid)).getFullYear());
+    const m = /^(\d{4})-\d\d-\d\d/.exec(f.name || '');
+    return m ? m[1] : null;
+  };
+  const inRoot = f => (f.parents || []).includes(folder);
+  const first = !get('layout2');
+  // i testi: la lista è già quella appena scaricata
+  let stray = (remote || []).filter(inRoot);
+  for (const f of stray) { const y = year(f); if (y) await move(f.id, await yearFolder(folder, y), folder); }
+  // foto e diari: si guardano alla prima sistemazione, o quando è comparso qualche testo fuori posto
+  if (first || stray.length) {
+    for (const f of (await listByKind(`appProperties has { key='ht' and value='photo' }`)).filter(inRoot)) {
+      const y = year(f); if (y) await move(f.id, await yearFolder(folder, y), folder);
+    }
+    const ds = (await listByKind(`appProperties has { key='ht' and value='diary' } or appProperties has { key='ht' and value='fdiary' }`)).filter(inRoot);
+    if (ds.length) { const df = await diaryFolder(folder); for (const f of ds) await move(f.id, df, folder); }
+    put('layout2', '1');
+  }
+}
+
+/* ---------- le orme degli amici ---------- */
+async function ensureFriendsFolder(folder, create = true) {
+  const prev = get('ffolder');
+  if (prev) {
+    try { const f = await api(`/files/${encodeURIComponent(prev)}?fields=id,trashed`); if (!f.trashed) return prev; }
+    catch (e) { if (e.auth) throw e; }
+  }
+  const q = encodeURIComponent(`'${folder}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false and appProperties has { key='ht' and value='ffolder' }`);
+  const r = await api(`/files?q=${q}&orderBy=createdTime&fields=files(id)`);
+  let id = r.files && r.files.length ? r.files[0].id : null;
+  if (!id && !create) return null;
+  if (!id) id = (await api('/files?fields=id', { method: 'POST', json: { name: FFOLDER, mimeType: 'application/vnd.google-apps.folder', parents: [folder], appProperties: { ht: 'ffolder' } } })).id;
+  if (id !== prev) {
+    put('ffolder', id);
+    for (const f of window.HT.friends()) { f.fileId = null; f.synced = false; await window.HT.save(f); }
+  }
+  return id;
+}
+async function listFriends(ff) {
+  const q = encodeURIComponent(`'${ff}' in parents and trashed=false and appProperties has { key='ht' and value='friend' }`);
+  let out = [], pt = '';
+  do {
+    const r = await api(`/files?q=${q}&pageSize=1000&fields=nextPageToken,files(id,appProperties)${pt ? '&pageToken=' + encodeURIComponent(pt) : ''}`);
+    out = out.concat(r.files || []); pt = r.nextPageToken || '';
+  } while (pt);
+  return out;
+}
+const serializeFriend = f => ({
+  app: 'Waander Steps', v: 2, kind: 'recv', oid: f.oid, created: f.created, text: f.text, lat: f.lat, lon: f.lon, alt: f.alt ?? null,
+  place: f.place ?? null, region: f.region ?? null, country: f.country ?? null, from: f.from || '', rounded: !!f.rounded, recv: f.recv || null
+});
+async function syncFriends(folder) {
+  const HT = window.HT, res = { added: 0, removed: 0 };
+  const ftomb = new Set(JSON.parse(get('ftomb') || '[]'));
+  // la cartella degli amici si crea solo alla prima orma tenuta; se c'è già (da un altro dispositivo) si usa
+  const ff = await ensureFriendsFolder(folder, HT.friends().length > 0);
+  if (!ff) return res;
+  let remote = await listFriends(ff);
+  // 1. orme tolte qui: via dal Drive tutte le copie con quell'id
+  for (const f of remote) {
+    const fid = f.appProperties && f.appProperties.fid;
+    if (fid && ftomb.has(fid)) {
+      try { await api(`/files/${encodeURIComponent(f.id)}`, { method: 'PATCH', json: { trashed: true } }); }
+      catch (e) { if (e.auth) throw e; if (e.status !== 404) throw e; }
+    }
+  }
+  remote = remote.filter(f => !(f.appProperties && ftomb.has(f.appProperties.fid)));
+  put('ftomb', null);
+  const byFid = new Map();
+  for (const f of remote) { const fid = f.appProperties && f.appProperties.fid; if (fid && !byFid.has(fid)) byFid.set(fid, f.id); }
+  // 2. orme tenute qui: nel Drive, se non c'è già una copia mandata da un altro dispositivo
+  const pushed = new Set();
+  for (const f of HT.friends().slice()) {
+    if (f.synced && f.fileId) continue;
+    if (byFid.has(f.oid)) { f.fileId = byFid.get(f.oid); }
+    else {
+      const body = new Blob([JSON.stringify(serializeFriend(f), null, 1)], { type: 'application/json' });
+      f.fileId = (await uploadNew({ name: B.friendBase(f) + '.json', description: B.describe(f), mimeType: 'application/json', parents: [ff], appProperties: { ht: 'friend', fid: f.oid } }, body)).id;
+      byFid.set(f.oid, f.fileId);
+    }
+    f.synced = true; pushed.add(f.oid);
+    await HT.save(f);
+  }
+  // 3. orme tenute su un altro dispositivo
+  const have = new Set(HT.friends().map(f => f.oid));
+  for (const [fid, id] of byFid) {
+    if (have.has(fid)) continue;
+    const d = await api(`/files/${encodeURIComponent(id)}?alt=media`);
+    const f = HT.friendFrom ? HT.friendFrom(d) : null;
+    if (!f || f.oid !== fid) continue;
+    f.fileId = id; f.synced = true;
+    await HT.addFriend(f); have.add(fid); res.added++;
+  }
+  // 4. orme tolte su un altro dispositivo
+  for (const f of HT.friends().slice()) {
+    if (f.synced && f.fileId && !byFid.has(f.oid) && !pushed.has(f.oid)) { await HT.removeFriend(f); res.removed++; }
+  }
+  return res;
+}
+async function findFriendsDiary(folder, vol) {
+  const q = encodeURIComponent(`trashed=false and appProperties has { key='ht' and value='fdiary' } and appProperties has { key='vol' and value='${vol}' }`);
+  const r = await api(`/files?q=${q}&fields=files(id)`);
+  return r.files && r.files.length ? r.files[0].id : null;
+}
+/* il diario degli amici: uno solo, che oltre le 200 orme apre un secondo volume (le orme in ordine di arrivo) */
+async function writeFriendsBook(folder) {
+  const HT = window.HT;
+  const all = HT.friends().slice().sort((a, b) => (a.recv || a.created).localeCompare(b.recv || b.created));
+  const ids = JSON.parse(get('fdiaries') || '{}'), sigs = JSON.parse(get('fbookSig') || '{}');
+  if (!all.length && !Object.keys(ids).length) return;
+  const vols = [];
+  for (let i = 0; i < all.length; i += VOL) vols.push(all.slice(i, i + VOL));
+  if (!vols.length) vols.push([]);
+  for (const v of Object.keys(ids)) if (+v > vols.length) {
+    try { await rename(ids[v], { trashed: true }); } catch (e) { if (e.auth) throw e; }
+    delete ids[v]; delete sigs[v];
+  }
+  for (let k = 0; k < vols.length; k++) {
+    const vol = String(k + 1), list = vols[k];
+    let sig = 'f|' + sigOf(list);
+    if (ids[vol] && sigs[vol] === sig) continue;
+    const thumbs = new Map();
+    if (thumbsOn() && HT.thumb) for (const t of list) { try { thumbs.set(t.id, await HT.thumb(t)); } catch { /* senza miniatura */ } }
+    const make = withThumbs => new Blob([B.docHTML(list, { friends: true, volume: k + 1, thumb: withThumbs ? (t => thumbs.get(t.id) || null) : null })], { type: 'text/html' });
+    const send = async body => {
+      let id = ids[vol] || await findFriendsDiary(folder, vol);
+      if (id) {
+        try { await updateMedia(id, body); return id; }
+        catch (e) { if (e.auth) throw e; if (e.status !== 404) { try { await rename(id, { trashed: true }); } catch (e2) { if (e2.auth) throw e2; } } }
+      }
+      return (await uploadNew({ name: vol === '1' ? FFOLDER : `${FFOLDER} (${vol})`, mimeType: 'application/vnd.google-apps.document',
+        description: 'Le orme che ti hanno mandato e che hai tenuto, da Waander Steps: si aggiorna da solo.', parents: [await diaryFolder(folder)], starred: true, appProperties: { ht: 'fdiary', vol } }, body)).id;
+    };
+    let id;
+    try { id = await send(make(thumbs.size > 0)); }
+    catch (e) {
+      if (e.auth || !thumbs.size || !(e.status >= 400 && e.status < 500)) throw e;
+      put('noThumbs', '1'); sig = 'f|' + sigOf(list);
+      id = await send(make(false));
+    }
+    ids[vol] = id; sigs[vol] = sig;
+    put('fdiaries', JSON.stringify(ids)); put('fbookSig', JSON.stringify(sigs));
+  }
+}
+
+const pending = () => (window.HT ? window.HT.thoughts().filter(t => !t.synced).length + window.HT.friends().filter(f => !f.synced).length : 0)
+  + JSON.parse(get('tomb') || '[]').length + JSON.parse(get('ftomb') || '[]').length;
 
 /* ---------- pezzo di menu ---------- */
 function renderMenu(force) {
@@ -361,7 +588,9 @@ function renderMenu(force) {
     const n = pending();
     kids.splice(2, 0, el('p', { class: n ? 'warn' : 'muted', text: n
       ? `${n === 1 ? 'Un pensiero non è' : n + ' pensieri non sono'} ancora nel Drive: tocca Sincronizza ora.`
-      : 'Nel Drive, cartella Waander Steps, trovi anche il diario «Le mie orme», un documento per ogni anno: resta leggibile anche senza l\'app.' }));
+      : 'Nel Drive, cartella Waander Steps › Diari, trovi «Le mie orme», un documento per ogni anno, e «Orme degli amici» con quelle che ti hanno mandato: restano leggibili anche senza l\'app, e li trovi anche tra gli Speciali.' }));
+    const dl = diaryLinks();
+    if (dl) kids.splice(3, 0, dl);
   }
   menuBox.replaceChildren(...kids);
 }

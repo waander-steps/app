@@ -39,21 +39,26 @@ function describe(t) {
     `${t.lat}, ${t.lon}`, mapsLink(t), '', 'Lasciato con Waander Steps'].join('\n');
 }
 
-/* Diario: HTML semplice che il Drive trasforma in un documento Google */
+/* Diario: HTML semplice che il Drive trasforma in un documento Google.
+   Con opts.friends è il diario delle orme ricevute: ogni orma porta il nome di chi l'ha mandata. */
 function docHTML(list, opts = {}) {
-  const all = byDate(list), now = new Date();
+  const all = byDate(list), now = new Date(), fr = !!opts.friends;
+  const title = fr ? `Orme degli amici${opts.volume > 1 ? ' (' + opts.volume + ')' : ''}` : `Le mie orme${opts.year ? ' ' + opts.year : ''}`;
+  const unit = n => fr ? (n === 1 ? 'orma' : 'orme') : (n === 1 ? 'pensiero' : 'pensieri');
   const parts = [
     '<html><head><meta charset="utf-8"></head><body>',
-    `<h1>Le mie orme${opts.year ? ' ' + esc(opts.year) : ''}</h1>`,
-    `<p><i>Diario di Waander Steps · ${all.length} ${all.length === 1 ? 'pensiero' : 'pensieri'} · aggiornato il ${esc(dayFmt.format(now))} alle ${esc(timeFmt.format(now))}</i></p>`,
-    '<p>Questo documento si aggiorna da solo a ogni sincronizzazione. Le foto sono nella stessa cartella, con lo stesso nome del pensiero. Per correggere un pensiero usa «Correggi» nell\'app: le modifiche fatte qui si perdono al prossimo aggiornamento.</p>'
+    `<h1>${esc(title)}</h1>`,
+    `<p><i>Diario di Waander Steps · ${all.length} ${unit(all.length)} · aggiornato il ${esc(dayFmt.format(now))} alle ${esc(timeFmt.format(now))}</i></p>`,
+    fr
+      ? '<p>Le orme che ti hanno mandato e che hai tenuto. Questo documento si aggiorna da solo a ogni sincronizzazione: le modifiche fatte qui si perdono al prossimo aggiornamento.</p>'
+      : '<p>Questo documento si aggiorna da solo a ogni sincronizzazione. Le foto sono nella stessa cartella, con lo stesso nome del pensiero. Per correggere un pensiero usa «Correggi» nell\'app: le modifiche fatte qui si perdono al prossimo aggiornamento.</p>'
   ];
   let month = '';
   for (const t of all) {
     const d = new Date(t.created), m = monthFmt.format(d);
     if (m !== month) { month = m; parts.push(`<h2>${esc(m.charAt(0).toUpperCase() + m.slice(1))}</h2>`); }
-    const head = [`${dayFmt.format(d)}, ${timeFmt.format(d)}`, t.place, altTxt(t)].filter(Boolean).join(' · ');
-    const links = [`<a href="${esc(mapsLink(t))}">Sulla mappa</a>`];
+    const head = [fr ? (t.from ? `da ${t.from}` : 'da un amico') : null, `${dayFmt.format(d)}, ${timeFmt.format(d)}`, t.place, altTxt(t)].filter(Boolean).join(' · ');
+    const links = [`<a href="${esc(mapsLink(t))}">Sulla mappa</a>${fr && t.rounded ? ' (zona)' : ''}`];
     if (t.photoFileId) links.push(`<a href="https://drive.google.com/file/d/${encodeURIComponent(t.photoFileId)}/view">Foto</a>`);
     const th = opts.thumb ? opts.thumb(t) : null;
     parts.push(`<h3>${esc(head)}</h3>`);
@@ -61,10 +66,12 @@ function docHTML(list, opts = {}) {
     parts.push(`<p>${esc(t.text).replace(/\n/g, '<br>')}</p>`,
       `<p><small>${links.join(' · ')}</small></p>`);
   }
-  if (!all.length) parts.push('<p>Ancora nessuna orma.</p>');
+  if (!all.length) parts.push(fr ? '<p>Nessuna orma degli amici, per ora.</p>' : '<p>Ancora nessuna orma.</p>');
   parts.push('</body></html>');
   return parts.join('\n');
 }
+/* nome dei file delle orme ricevute: "da Paolo – 2026-12-01 09.42 Pizzo Coca – Il vento…" */
+const friendBase = t => (`da ${t.from || 'un amico'} – ` + fileBase(t)).slice(0, 120);
 
 /* Atlante: una pagina che si apre in qualsiasi browser, con mappa, orme e foto accanto */
 function atlasHTML(list, photoSrc) {
@@ -164,5 +171,5 @@ function kml(list) {
   return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Le mie orme</name>\n${marks}\n</Document></kml>`;
 }
 
-window.HTBook = { footSVG, GREEN, ORANGE, DEEP, CREAM, fileBase, describe, docHTML, atlasHTML, kml, startOf };
+window.HTBook = { footSVG, GREEN, ORANGE, DEEP, CREAM, fileBase, friendBase, describe, docHTML, atlasHTML, kml, startOf };
 })();
