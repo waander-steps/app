@@ -88,7 +88,7 @@ function unlink() {
   try { sessionStorage.removeItem('ht.tok'); } catch { /* nulla */ }
   put('linked', null); put('email', null); put('last', null);
   setStatus('off');
-  window.HT.toast('Drive scollegato. I pensieri restano qui e nel Drive.');
+  window.HT.toast('Drive scollegato. Le orme restano qui e nel Drive.');
 }
 
 /* ---------- chiamate al Drive ---------- */
@@ -284,7 +284,7 @@ async function runSync() {
     put('last', new Date().toISOString());
     HT.refresh();
     setStatus('ok');
-    if (added || removed || changed || fr.added || fr.removed) HT.toast([added ? `${added} arrivati dal Drive` : '', changed ? `${changed} ${changed === 1 ? 'corretto' : 'corretti'} altrove` : '', removed ? `${removed} tolti` : '',
+    if (added || removed || changed || fr.added || fr.removed) HT.toast([added ? `${added} ${added === 1 ? 'orma arrivata' : 'orme arrivate'} dal Drive` : '', changed ? `${changed} ${changed === 1 ? 'corretta' : 'corrette'} altrove` : '', removed ? `${removed} ${removed === 1 ? 'tolta' : 'tolte'}` : '',
       fr.added ? `${fr.added} ${fr.added === 1 ? 'orma degli amici' : 'orme degli amici'} dal Drive` : '', fr.removed ? `${fr.removed} ${fr.removed === 1 ? 'orma degli amici tolta' : 'orme degli amici tolte'}` : ''].filter(Boolean).join(', '));
   } catch (e) {
     if (e && e.auth) { token = null; try { sessionStorage.removeItem('ht.tok'); } catch { /* nulla */ } setStatus('needsauth'); }
@@ -377,7 +377,7 @@ function diaryLinks() {
   const links = years.map(y => a(docUrl(ids[y]), `Diario ${y}`));
   Object.keys(fids).sort().forEach(v => links.push(a(docUrl(fids[v]), v === '1' ? 'Orme degli amici' : `Orme degli amici (${v})`)));
   if (!links.length) return null;
-  return el('div', {}, el('p', { class: 'muted small', text: 'Apri i diari in Google Documenti (con lo stesso account del Drive):' }), el('div', { class: 'row wrap' }, ...links));
+  return el('div', {}, el('p', { class: 'muted small', text: 'Apri i diari:' }), el('div', { class: 'row wrap' }, ...links));
 }
 
 /* ---------- le sottocartelle: Diari e una per anno ---------- */
@@ -580,7 +580,7 @@ function renderMenu(force) {
     kids.push(el('p', { class: 'muted', text: 'Non ancora configurato: manca il codice Google in config.js. Indirizzo da registrare su Google:' }), el('p', { class: 'mono', text: REDIRECT }));
   } else if (!get('linked')) {
     const n = window.HT.thoughts().length;
-    kids.push(el('p', { class: 'muted', text: (n ? `${n === 1 ? 'Il tuo pensiero è' : 'I tuoi ' + n + ' pensieri sono'} solo su questo dispositivo. ` : '') + 'Collega il tuo Drive per ritrovarli ovunque, con un diario sempre aggiornato. L\'app vede solo la sua cartella.' }),
+    kids.push(el('p', { class: 'muted', text: (n ? `${n === 1 ? 'La tua orma è' : 'Le tue ' + n + ' orme sono'} solo su questo telefono. ` : '') + 'Collega il Drive per ritrovarle ovunque, con un diario sempre aggiornato. Steps vede solo la sua cartella.' }),
       el('button', { class: 'btn primary wide', type: 'button', onclick: tap }, 'Accedi con Google'));
   } else {
     const last = get('last');
@@ -591,8 +591,8 @@ function renderMenu(force) {
         el('button', { class: 'btn danger push', type: 'button', onclick: unlink }, 'Scollega')));
     const n = pending();
     kids.splice(2, 0, el('p', { class: n ? 'warn' : 'muted', text: n
-      ? `${n === 1 ? 'Un pensiero non è' : n + ' pensieri non sono'} ancora nel Drive: tocca Sincronizza ora.`
-      : 'Nel Drive, cartella Waander Steps › Diari, trovi «Le mie orme», un documento per ogni anno, e «Orme degli amici» con quelle che ti hanno mandato: restano leggibili anche senza l\'app, e li trovi anche tra gli Speciali.' }));
+      ? `${n === 1 ? 'Un\'orma non è' : n + ' orme non sono'} ancora nel Drive.`
+      : 'I diari sono nel Drive, nella cartella Waander Steps, e si leggono anche senza l\'app.' }));
     const dl = diaryLinks();
     if (dl) kids.splice(3, 0, dl);
   }

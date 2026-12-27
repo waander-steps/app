@@ -291,7 +291,7 @@ async function shrink(file, max = 1600) {
 async function compose() {
   let pos = null, gps = null, photo = null, alive = true, photoUrl = null, aimY = 0;
   const status = el('p', { class: 'muted', text: 'Cerco la posizione…' });
-  const back = el('button', { class: 'linkbtn', type: 'button', hidden: true }, 'Riporta l\'impronta sul GPS');
+  const back = el('button', { class: 'linkbtn', type: 'button', hidden: true }, 'Torna al GPS');
   const ta = el('textarea', { id: 'txt', maxlength: MAX_CHARS, rows: 3, placeholder: 'Cosa pensi, qui?' });
   const count = el('span', { class: 'count', text: `0/${MAX_CHARS}` });
   const save = el('button', { class: 'btn primary push', type: 'button', disabled: true }, 'Lascia qui');
@@ -332,7 +332,7 @@ async function compose() {
     try { await dbPut(t); } catch { toast('Salvataggio non riuscito'); save.disabled = false; return; }
     thoughts.push(t);
     closeSheet(); renderPins(); renderList();
-    toast('Lasciato qui.');
+    toast('Lasciata qui.');
     askPersist();
     driveAuto();
     enrichQueue.push(t); runEnrich();
@@ -350,7 +350,7 @@ async function compose() {
   const aimLatLng = () => map.containerPointToLatLng([mapEl.clientWidth / 2, aimY]);
   /* un cartellino sopra l'orma: finché non si trascina la mappa, ricorda che l'orma si mette dove si vuole */
   const hint = el('div', { class: 'hint', 'aria-hidden': 'true' },
-    el('span', { class: 'arr', text: '←' }), 'Trascina la mappa: l\'orma va dove vuoi', el('span', { class: 'arr', text: '→' }));
+    el('span', { class: 'arr', text: '←' }), 'Trascina la mappa per spostare l\'orma', el('span', { class: 'arr', text: '→' }));
   document.body.append(hint);
   const placeAim = () => {
     aimY = visibleY();
@@ -380,9 +380,9 @@ async function compose() {
     const rough = gps.accuracy > 150;
     status.textContent = d < 15
       ? (rough
-        ? `Posizione approssimativa (±${gps.accuracy >= 1000 ? (gps.accuracy / 1000).toFixed(1).replace('.', ',') + ' km' : Math.round(gps.accuracy) + ' m'}): controlla sulla mappa e, se serve, trascinala sotto l'orma nel punto giusto.`
-        : `L'orma è dove sei tu (precisione ${Math.round(gps.accuracy)} m). Per metterla altrove, trascina la mappa sotto di lei.`)
-      : `Impronta spostata di ${d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1).replace('.', ',') + ' km'} dal punto GPS.`;
+        ? `Posizione approssimativa (±${gps.accuracy >= 1000 ? (gps.accuracy / 1000).toFixed(1).replace('.', ',') + ' km' : Math.round(gps.accuracy) + ' m'}). Se serve, trascina la mappa per spostare l'orma.`
+        : `L'orma è dove sei (±${Math.round(gps.accuracy)} m). Per spostarla, trascina la mappa.`)
+      : `Orma spostata di ${d < 1000 ? Math.round(d) + ' m' : (d / 1000).toFixed(1).replace('.', ',') + ' km'} dal GPS.`;
   };
   back.addEventListener('click', () => { if (gps) goTo(gps.latitude, gps.longitude, Math.max(map.getZoom(), 16)); });
 
@@ -403,7 +403,7 @@ async function compose() {
   } catch {
     if (!alive) return;
     pos = { latitude: 0, longitude: 0, accuracy: null, altitude: null };
-    status.textContent = 'Posizione non disponibile: sposta la mappa per mettere l\'impronta nel punto giusto.';
+    status.textContent = 'Non trovo la posizione: trascina la mappa per spostare l\'orma.';
   }
   save.disabled = !canSave();
 }
@@ -499,7 +499,7 @@ function editText(t, quote, actions) {
   const pl = el('input', { class: 'edit place', type: 'text', maxlength: 60, placeholder: 'Nome del luogo' });
   pl.value = t.place || '';
   const count = el('span', { class: 'count', text: `${ta.value.length}/${MAX_CHARS}` });
-  const ok = el('button', { class: 'btn primary', type: 'button' }, 'Salva la correzione');
+  const ok = el('button', { class: 'btn primary', type: 'button' }, 'Salva');
   ta.addEventListener('input', () => { count.textContent = `${ta.value.length}/${MAX_CHARS}`; ok.disabled = !ta.value.trim(); });
   ok.addEventListener('click', async () => {
     const v = ta.value.trim(), np = pl.value.trim();
@@ -508,7 +508,7 @@ function editText(t, quote, actions) {
     if (placeChanged) { t.place = np; t.placeEdited = true; }
     t.text = v; t.edited = new Date().toISOString(); t.synced = false; t.thumb = null;
     try { await dbPut(t); } catch { toast('Salvataggio non riuscito'); return; }
-    renderPins(); renderList(); openDetail(t); toast('Corretto.');
+    renderPins(); renderList(); openDetail(t); toast('Corretta.');
     driveAuto();
   });
   quote.replaceWith(el('div', { class: 'field' }, ta, count, el('label', { class: 'muted small', text: 'Luogo' }), pl));
@@ -517,13 +517,13 @@ function editText(t, quote, actions) {
 }
 function askDelete(t, actions) {
   actions.replaceChildren(
-    el('span', { class: 'muted', text: 'Eliminare per sempre questo pensiero?' }),
+    el('span', { class: 'muted', text: 'Eliminare questa orma?' }),
     el('button', { class: 'btn ghost', type: 'button', onclick: () => openDetail(t) }, 'No'),
     el('button', { class: 'btn primary', type: 'button', onclick: async () => {
       if (window.HTDrive) window.HTDrive.forget(t);
       await dbDel(t.id).catch(() => {});
       thoughts = thoughts.filter(x => x.id !== t.id); dropURL(t.id);
-      closeSheet(); renderPins(); renderList(); toast('Eliminato.');
+      closeSheet(); renderPins(); renderList(); toast('Eliminata.');
       driveAuto();
     } }, 'Sì, elimina'));
 }
@@ -890,14 +890,14 @@ async function cardThumb(t) {
 /* mandare un'orma: la cartolina come immagine e, nel testo, il link che la contiene tutta */
 const cardBlob = c => new Promise(r => c.toBlob(r, 'image/jpeg', 0.88));
 async function copyLink(link) {
-  try { await navigator.clipboard.writeText(link); toast('Link copiato: incollalo dove vuoi'); return true; }
+  try { await navigator.clipboard.writeText(link); toast('Link copiato'); return true; }
   catch { return false; }
 }
 function linkBox(link) {
   const i = el('input', { class: 'edit linkfield', type: 'text', readonly: true, 'aria-label': 'Link dell\'orma' });
   i.value = link;
   i.addEventListener('focus', () => i.select());
-  return el('div', { class: 'field' }, el('p', { class: 'muted small', text: 'Copia questo link a mano, tenendo premuto:' }), i);
+  return el('div', { class: 'field' }, el('p', { class: 'muted small', text: 'Tieni premuto per copiare il link:' }), i);
 }
 async function shareOrma({ blob, name, text, link, after }) {
   const file = blob ? new File([blob], name, { type: 'image/jpeg' }) : null;
@@ -955,8 +955,8 @@ async function postcard(t) {
       el('button', { class: 'btn ghost', type: 'button', onclick: async () => {
         const n = keep(), link = ormaLink(t, zone.checked);
         await shareOrma({ text: ormaText(n, t.place, link), link, after });
-      } }, 'Manda l\'orma')),
-    el('p', { class: 'muted small', text: 'La cartolina è un\'immagine da guardare. L\'orma è un link: chi lo apre può tenerla sulla sua mappa. Un\'orma mandata non si ritira.' }),
+      } }, 'Invia l\'orma')),
+    el('p', { class: 'muted small', text: 'La cartolina è un\'immagine. L\'orma è un link da aggiungere sulla mappa.' }),
     after,
     el('div', { class: 'row' },
       el('button', { class: 'btn ghost', type: 'button', onclick: async () => { keep(); await draw(); download(blob, fileName); } }, 'Salva immagine'),
@@ -983,7 +983,7 @@ function openFriend(f) {
     img,
     el('blockquote', { text: f.text }),
     el('p', { class: 'muted', text: `${fmtDate(f.created)} · ${friendPlace(f)}` }),
-    el('p', { class: 'muted small', text: `Ricevuta il ${fmtDate(f.recv)}. Resta com'era quando te l'hanno mandata.` }),
+    el('p', { class: 'muted small', text: `Ricevuta il ${fmtDate(f.recv)}.` }),
     actions), { tall: true, onClose: () => { if (u) URL.revokeObjectURL(u); } });
   renderCard(f).then(cardBlob).then(b => { if (!img.isConnected) return; u = URL.createObjectURL(b); img.src = u; }).catch(() => img.remove());
 }
@@ -1002,7 +1002,7 @@ function renameFriend(f, actions) {
     openFriend(f);
   };
   actions.replaceChildren(
-    el('div', { class: 'field', style: 'width:100%' }, el('label', { class: 'muted small', text: f.from ? `Firmata «${f.from}». Come la chiami tu (lo vedi solo tu):` : 'Come la chiami tu (lo vedi solo tu):' }), inp),
+    el('div', { class: 'field', style: 'width:100%' }, el('label', { class: 'muted small', text: f.from ? `Firmata «${f.from}». Come la chiami tu? Lo vedi solo tu.` : 'Come la chiami tu? Lo vedi solo tu.' }), inp),
     el('button', { class: 'btn primary', type: 'button', onclick: save }, 'Salva'),
     el('button', { class: 'btn ghost', type: 'button', onclick: () => openFriend(f) }, 'Annulla'));
   inp.focus();
@@ -1033,13 +1033,13 @@ function maybeInvite(n) {
     openSheet(el('div', { class: 'detail' },
       el('h3', { text: n === 1 ? 'La tua prima orma è nel telefono' : `${n} orme lasciate` }),
       el('p', { text: isIOS()
-        ? 'Su iPhone conviene aggiungere Steps alla schermata Home: se resta solo in Safari, dopo qualche settimana senza aprirla le orme potrebbero sparire.'
-        : 'Installata sul telefono, Steps si apre come un\'app, anche senza rete, e il telefono custodisce meglio le tue orme.' }),
-      isIOS() && thoughts.length ? el('p', { class: 'muted small', text: 'Attenzione: l\'app sulla schermata Home non vede le orme lasciate in Safari. Prima collega Google Drive dal menu ⋯ (oppure esporta lo ZIP), poi installa: le ritroverai nell\'app.' }) : null,
+        ? 'Aggiungi Steps alla schermata Home: altrimenti in Safari, dopo settimane senza aprirla, le orme potrebbero essere cancellate.'
+        : 'Installata, Steps si apre come un\'app, anche senza rete, e custodisce meglio le tue orme.' }),
+      isIOS() && thoughts.length ? el('p', { class: 'muted small', text: 'L\'app sulla schermata Home non vede le orme di Safari: prima collega il Drive dal menu ⋯, poi installa.' }) : null,
       el('div', { class: 'row' },
         el('button', { class: 'btn primary', type: 'button', onclick: openInstall }, 'Installa Steps'),
         el('button', { class: 'btn ghost', type: 'button', onclick: closeSheet }, 'Più tardi'),
-        el('button', { class: 'btn ghost push', type: 'button', onclick: () => { lsSet('noInstall', '1'); closeSheet(); toast('Va bene, non te lo chiedo più. L\'invito resta nel menu ⋯'); } }, 'Non chiederlo più'))));
+        el('button', { class: 'btn ghost push', type: 'button', onclick: () => { lsSet('noInstall', '1'); closeSheet(); toast('Non te lo chiedo più. L\'invito resta nel menu ⋯'); } }, 'Non chiederlo più'))));
   }, 2800);
 }
 /* incollare il link di un'orma: serve soprattutto su iPhone, dove i link si aprono in Safari e non nell'app installata */
@@ -1048,12 +1048,12 @@ function pasteOrma() {
   const open = () => {
     const m = /#o=([A-Za-z0-9_-]{10,6000})/.exec(ta.value || '');
     const o = m ? readOrma('#o=' + m[1]) : null;
-    if (!o) { toast('Qui non trovo un\'orma: controlla di aver copiato tutto il link'); return; }
+    if (!o) { toast('Qui non trovo un\'orma: copia tutto il link.'); return; }
     showView('map'); openArrival(o);
   };
   openSheet(el('div', { class: 'detail' },
     el('h3', { text: 'Incolla un\'orma ricevuta' }),
-    el('p', { class: 'muted small', text: 'Copia il link che ti hanno mandato (anche tutto il messaggio va bene) e incollalo qui.' }),
+    el('p', { class: 'muted small', text: 'Incolla qui il link, anche con tutto il messaggio.' }),
     ta,
     el('div', { class: 'row' },
       navigator.clipboard && navigator.clipboard.readText ? el('button', { class: 'btn ghost', type: 'button', onclick: async () => {
@@ -1076,7 +1076,7 @@ async function openArrival(o) {
   const copyBtn = () => el('button', { class: 'btn ghost', type: 'button', onclick: async () => { if (!(await copyLink(o.link))) foot.append(linkBox(o.link)); } }, 'Copia il link');
   const installNote = () => standalone() ? null : el('div', { class: 'give' },
     el('p', {}, el('strong', { text: 'Waander Steps è un diario di pensieri lasciati nei luoghi.' }), ' Gratuito, senza account.'),
-    isIOS() ? el('p', { class: 'muted small', text: 'Su iPhone installala sulla schermata Home, poi copia questo link e incollalo nell\'app: menu ⋯ › Incolla un\'orma.' }) : null,
+    isIOS() ? el('p', { class: 'muted small', text: 'Su iPhone installala sulla schermata Home, poi incolla lì questo link (menu ⋯).' }) : null,
     el('div', { class: 'row' }, el('button', { class: 'btn primary', type: 'button', onclick: openInstall }, 'Installa Steps'), isIOS() ? copyBtn() : null));
   const keepBtn = el('button', { class: 'btn primary', type: 'button', onclick: async () => {
     // nel frattempo può essere arrivata dal Drive, tenuta su un altro dispositivo: niente doppioni
@@ -1097,21 +1097,21 @@ async function openArrival(o) {
   const notNow = el('button', { class: 'btn ghost', type: 'button', onclick: () => closeSheet() }, 'Non ora');
   const row = el('div', { class: 'row' });
   if (mine) row.append(el('p', { class: 'muted', text: 'È una tua orma: ce l\'hai già.' }));
-  else if (have) row.append(el('p', { class: 'muted', text: 'Questa orma ce l\'hai già, tra quelle degli amici.' }),
+  else if (have) row.append(el('p', { class: 'muted', text: 'Ce l\'hai già tra le orme degli amici.' }),
     el('button', { class: 'btn ghost', type: 'button', onclick: () => openFriend(have) }, 'Aprila'));
   else row.append(keepBtn, notNow);
   note = isIOS() && !standalone() && !mine && !have ? el('div', { class: 'note' },
-    el('p', { class: 'muted small', text: 'Hai già Steps sulla schermata Home? Copia il link e incollalo lì: menu ⋯ › Incolla un\'orma.' }),
+    el('p', { class: 'muted small', text: 'Hai Steps sulla schermata Home? Copia il link e incollalo lì (menu ⋯).' }),
     copyBtn()) : null;
   openSheet(el('div', { class: 'detail arrival' },
     el('p', { class: 'from', text: `Un'orma ${fromLine(o)}` }),
     img,
     el('blockquote', { text: o.text }),
     el('p', { class: 'muted', text: `${fmtDate(o.created)} · ${friendPlace(o)}` }),
-    inAppBrowser() ? el('p', { class: 'warn', text: 'Sei nel browser di un\'altra app: per tenere l\'orma aprila in Chrome o in Safari (menu ⋯ › Apri nel browser).' }) : null,
+    inAppBrowser() ? el('p', { class: 'warn', text: 'Per tenere l\'orma apri il link in Chrome o in Safari.' }) : null,
     note,
     row, foot),
-    { tall: true, onClose: () => { if (u) URL.revokeObjectURL(u); if (temp && !kept) { map.removeLayer(temp); toast('Non l\'hai tenuta: se cambi idea, riapri il link.'); } } });
+    { tall: true, onClose: () => { if (u) URL.revokeObjectURL(u); if (temp && !kept) { map.removeLayer(temp); toast('Se cambi idea, riapri il link.'); } } });
   try {
     const blob = await cardBlob(await renderCard(card));
     if (!img.isConnected) return;
@@ -1124,19 +1124,19 @@ const cfgUrl = k => { const v = (window.HT_CONFIG || {})[k]; return typeof v ===
 const lsGet = k => { try { return localStorage.getItem('ht.' + k); } catch { return null; } };
 const lsSet = (k, v) => { try { localStorage.setItem('ht.' + k, v); } catch { /* nulla */ } };
 const supportName = () => { const v = (window.HT_CONFIG || {}).supportName; return typeof v === 'string' && v.trim() ? v.trim() : 'il CAI'; };
-const SUPPORT_TEXT = who => `I sentieri che percorri non restano aperti da soli. ${who.charAt(0).toUpperCase() + who.slice(1)} li segna, li ripulisce e li ripara, quasi sempre con il lavoro dei volontari, e si spende per far conoscere e proteggere la montagna.`;
+const SUPPORT_TEXT = who => `${who.charAt(0).toUpperCase() + who.slice(1)} tiene aperti i sentieri, quasi sempre con i volontari.`;
 function cardOffer(t) {
   const cards = (+lsGet('cards') || 0) + 1; lsSet('cards', String(cards));
   const support = cfgUrl('supportUrl'), print3d = cfgUrl('print3dUrl');
   if (support && !lsGet('asked') && cards >= 3 && thoughts.length >= 5) {
     lsSet('asked', new Date().toISOString());
     const box = el('div', { class: 'give' },
-      el('p', {}, el('strong', { text: 'Waander Steps è un regalo, e non chiede niente per sé.' }), ' Se vuoi ringraziare, restituisci qualcosa alla montagna.'),
-      el('p', { text: SUPPORT_TEXT(supportName()) }),
+      el('p', {}, el('strong', { text: 'Waander Steps è un regalo.' }), ` Se vuoi ringraziare, restituisci qualcosa alla montagna: ${supportName()} tiene aperti i sentieri, quasi sempre con i volontari.`),
+      cfgUrl('contactUrl') ? el('p', { class: 'muted small' }, 'Per i contatti vedi la ', el('a', { href: cfgUrl('contactUrl'), target: '_blank', rel: 'noopener' }, 'pagina di Waander Steps'), '.') : null,
       el('div', { class: 'row' },
         el('a', { class: 'btn primary', href: support, target: '_blank', rel: 'noopener' }, `Sostieni ${supportName()}`),
         el('button', { class: 'btn ghost', type: 'button', onclick: () => box.remove() }, 'Non ora')),
-      el('p', { class: 'muted small', text: 'Te lo propongo solo questa volta. Il link resta nella scheda dell\'app, toccando il logo.' }));
+      el('p', { class: 'muted small', text: 'Te lo propongo solo questa volta.' }));
     return box;
   }
   const high = (+lsGet('high') || 0) + (t.alt != null && t.alt >= 700 ? 1 : 0);
@@ -1144,7 +1144,7 @@ function cardOffer(t) {
   if (print3d && t.alt != null && t.alt >= 700 && high % 5 === 1) {
     const q = new URLSearchParams({ luogo: t.place || '', lat: t.lat.toFixed(5), lon: t.lon.toFixed(5), quota: String(t.alt) });
     return el('div', { class: 'give three' },
-      el('p', {}, el('strong', { text: `${t.alt.toLocaleString('it-IT')} metri.` }), ' Da qui in su la montagna si può anche tenere in mano: un modellino in 3D di questo posto, stampato da waander.'),
+      el('p', {}, el('strong', { text: `${t.alt.toLocaleString('it-IT')} metri.` }), ' Questa montagna può diventare un modellino in 3D, stampato da waander.'),
       el('a', { class: 'btn ghost', href: `${print3d}${print3d.includes('?') ? '&' : '?'}${q}`, target: '_blank', rel: 'noopener' }, 'La tua montagna in 3D'));
   }
   return null;
@@ -1160,18 +1160,17 @@ function openInstall() {
   let body;
   if (standalone()) body = [el('p', { text: 'È già installata: la stai usando come app.' })];
   else if (installEvt) body = [
-    el('p', { text: 'Un tocco e Waander Steps compare tra le app del telefono, con la sua icona. Si apre a tutto schermo e funziona anche senza rete.' }),
+    el('p', { text: 'Un tocco e Steps è tra le app del telefono. Funziona anche senza rete.' }),
     el('button', { class: 'btn primary wide', type: 'button', onclick: async () => {
       const ev = installEvt; installEvt = null;
       try { ev.prompt(); const c = await ev.userChoice; if (c.outcome !== 'accepted') openInstall(); } catch { openInstall(); }
     } }, 'Installa Waander Steps')];
   else if (isIOS()) body = [
-    el('p', { text: 'Su iPhone si fa in tre tocchi, da Safari:' }),
-    el('ol', {}, el('li', { text: 'tocca Condividi, il quadrato con la freccia in su;' }), el('li', { text: 'scorri e scegli «Aggiungi alla schermata Home»;' }), el('li', { text: 'conferma con «Aggiungi».' })),
-    el('p', { class: 'muted', text: 'Da quel momento la apri dall\'icona, come le altre app.' })];
+    el('p', { text: 'Su iPhone, da Safari:' }),
+    el('ol', {}, el('li', { text: 'tocca Condividi, il quadrato con la freccia' }), el('li', { text: 'scegli «Aggiungi alla schermata Home»' }), el('li', { text: 'conferma con «Aggiungi».' }))];
   else body = [
-    el('p', { text: 'Dal menu del browser (i tre puntini in alto a destra) scegli «Installa app» oppure «Aggiungi a schermata Home».' }),
-    el('p', { class: 'muted', text: 'Se la voce non c\'è, ricarica la pagina e riprova tra qualche secondo: il browser la offre quando l\'app è pronta.' })];
+    el('p', { text: 'Dal menu del browser (i tre puntini in alto) scegli «Installa app».' }),
+    el('p', { class: 'muted', text: 'Se non c\'è, ricarica la pagina e riprova.' })];
   installOpen = true;
   openSheet(el('div', { class: 'about' },
     el('div', { class: 'about-head' },
@@ -1191,9 +1190,9 @@ function renderList() {
   const box = $('#items');
   if (!arr.length) {
     box.replaceChildren(el('p', { class: 'empty', text: all.length
-      ? 'Nessun pensiero con queste parole.'
-      : who === 'friends' ? 'Nessuna orma degli amici, per ora. Arrivano quando qualcuno te ne manda una.'
-      : 'Ancora nessun pensiero. Il primo lo lasci dal pulsante rosso, nel punto in cui sei.' }));
+      ? 'Nessuna orma con queste parole.'
+      : who === 'friends' ? 'Nessuna orma degli amici, per ora: chiedi di inviarti la prima.'
+      : 'Ancora nessuna orma. Lascia la tua prima orma sulla mappa quando vuoi.' }));
     return;
   }
   const rows = [];
@@ -1242,13 +1241,22 @@ function checkReturn(c) {
     .filter(x => x.d <= NEAR_M && now - new Date(x.t.created).getTime() >= MIN_AGE_DAYS * 864e5)
     .sort((a, b) => a.d - b.d);
   const b = $('#returnBanner');
-  if (!near.length) { b.hidden = true; return; }
+  // ogni orma si ricorda una volta sola, poi tace per un anno: niente avviso ogni volta che apri l'app a casa
+  let seen = {};
+  try { seen = JSON.parse(lsGet('seenHere') || '{}') || {}; } catch { seen = {}; }
+  const fresh = near.filter(x => !(seen[x.t.id] > now - 365 * 864e5));
+  if (!fresh.length) { if (!b.hidden && b.dataset.id && near.some(x => x.t.id === b.dataset.id)) return; b.hidden = true; return; }
+  for (const x of near) seen[x.t.id] = now;
+  for (const k of Object.keys(seen)) if (seen[k] < now - 365 * 864e5) delete seen[k];
+  lsSet('seenHere', JSON.stringify(seen));
+  near.splice(0, near.length, ...fresh);
+  b.dataset.id = fresh[0].t.id;
   const { t, d } = near[0];
   b.replaceChildren(
     el('button', { class: 'rb-open', type: 'button', onclick: () => { b.hidden = true; openDetail(t); } },
       el('strong', { text: `Eri qui il ${fmtDate(t.created)}` }),
       el('span', { text: `a ${Math.round(d)} m · ${snippet(t.text)}` }),
-      near.length > 1 ? el('span', { text: `e altri ${near.length - 1} pensieri qui intorno` }) : null),
+      near.length > 1 ? el('span', { text: `e altre ${near.length - 1} orme qui intorno` }) : null),
     el('button', { class: 'x', type: 'button', 'aria-label': 'Chiudi', onclick: () => { b.hidden = true; } }, '×'));
   b.hidden = false;
 }
@@ -1313,7 +1321,7 @@ async function exportAll(btn) {
     openSheet(el('div', { class: 'detail' },
       el('h3', { text: 'Lo ZIP è pronto' }),
       el('p', { class: 'muted', text: `${name} · ${mb} MB` }),
-      linked ? el('p', { class: 'muted small', text: 'Le tue orme sono già nel Drive: questo è una copia in più, fuori da Google.' }) : null,
+      linked ? el('p', { class: 'muted small', text: 'Le tue orme sono già nel Drive: questa è una copia salvata sul telefono.' }) : null,
       el('div', { class: 'row' },
         el('button', { class: 'btn primary', type: 'button', onclick: async () => {
           if (isIOS() && navigator.canShare && navigator.canShare({ files: [file] })) {
@@ -1325,7 +1333,7 @@ async function exportAll(btn) {
         } }, isIOS() ? 'Salva lo ZIP' : 'Scarica lo ZIP'),
         el('button', { class: 'btn ghost', type: 'button', onclick: closeSheet }, 'Chiudi'))));
     return;
-  } catch { toast('Non riesco a preparare lo ZIP: serve la rete la prima volta'); }
+  } catch { toast('La prima volta, per preparare lo ZIP serve la rete.'); }
   btn.disabled = false; btn.textContent = label;
 }
 const okThought = raw => raw && typeof raw.id === 'string' && isFinite(raw.lat) && isFinite(raw.lon) && typeof raw.text === 'string' && typeof raw.created === 'string';
@@ -1381,18 +1389,18 @@ $('#imp').addEventListener('change', async e => {
     for (const id of urls.keys()) dropURL(id);
     const all = await dbAll(); thoughts = all.filter(x => x.kind !== 'recv'); friends = all.filter(x => x.kind === 'recv');
     renderPins(); renderList(); closeSheet();
-    toast(`Ripristinati ${n} pensieri`);
+    toast(`Ripristinate ${n} orme`);
     driveAuto();
   } catch { toast('Questo file non sembra un\'esportazione di Waander Steps'); }
 });
 function openMenu() {
   openSheet(el('div', {},
     el('h2', { text: APP }),
-    el('p', { class: 'muted', text: `${thoughts.length} ${thoughts.length === 1 ? 'pensiero tuo' : 'pensieri tuoi'}` + (friends.length ? ` e ${friends.length} ${friends.length === 1 ? 'orma ricevuta' : 'orme ricevute'}` : '') + ' su questo dispositivo.' }),
+    el('p', { class: 'muted', text: `${thoughts.length} ${thoughts.length === 1 ? 'orma tua' : 'orme tue'}` + (friends.length ? ` e ${friends.length} degli amici` : '') + ' su questo telefono.' }),
     window.HTDrive ? window.HTDrive.menuNode() : null,
-    el('button', { class: 'btn ghost wide', type: 'button', onclick: e => exportAll(e.currentTarget) }, 'Esporta tutto (ZIP con atlante e foto)'),
+    el('button', { class: 'btn ghost wide', type: 'button', onclick: e => exportAll(e.currentTarget) }, 'Esporta tutto in uno ZIP'),
     isIOS() && standalone() ? el('button', { class: 'btn ghost wide', type: 'button', onclick: pasteOrma }, 'Incolla un\'orma ricevuta') : null,
-    el('button', { class: 'btn ghost wide', type: 'button', onclick: () => $('#imp').click() }, 'Ripristina da uno ZIP o da un backup'),
+    el('button', { class: 'btn ghost wide', type: 'button', onclick: () => $('#imp').click() }, 'Ripristina da uno ZIP'),
     standalone() ? null : el('button', { class: 'btn ghost wide', type: 'button', onclick: openInstall }, 'Installa sul telefono'),
     el('p', { class: 'muted', style: 'margin-top:14px', text: 'Mappe © OpenStreetMap. Luoghi: Nominatim. Quote: Open-Meteo.' })));
 }
@@ -1405,22 +1413,22 @@ function openAbout() {
     el('div', { class: 'about-head' },
       el('img', { src: 'icon-192.png', alt: '', width: 72, height: 72 }),
       el('div', {}, el('h2', { text: APP }), el('p', { class: 'tag', text: 'Un pensiero per ogni passo.' }))),
-    el('p', { text: 'Lasci una riga e una foto nel punto in cui sei. Quando ripassi di lì, l\'app te li ricorda; e tutte le tue orme finiscono in un diario per ogni anno, «Le mie orme», nel tuo Google Drive.' }),
-    el('p', { text: 'Un\'orma si può anche mandare a un amico: gli arriva la cartolina con un link, e la può tenere tra le sue anche senza installare niente.' }),
-    el('p', { text: 'È gratuita, senza pubblicità e senza account da creare. I pensieri non passano da nessun server: stanno nel tuo telefono e nel tuo Drive, e restano tuoi anche senza l\'app.' }),
+    el('p', { text: 'Lasci una riga e una foto nel punto in cui sei. Con il Drive, le orme finiscono in un diario per ogni anno.' }),
+    el('p', { text: 'A un amico puoi mandare la cartolina, oppure l\'orma: con il link la tiene sulla sua mappa, anche senza installare niente.' }),
+    el('p', { text: 'Gratuita, senza pubblicità e senza account. Le orme non passano da nessun server: stanno nel tuo telefono e nel tuo Drive.' }),
     support ? el('div', { class: 'give' },
       el('p', {}, el('strong', { text: 'Se vuoi ringraziare, restituisci qualcosa alla montagna.' }), ' ' + SUPPORT_TEXT(supportName())),
       el('a', { class: 'btn primary', href: support, target: '_blank', rel: 'noopener' }, `Sostieni ${supportName()}`)) : null,
     print3d ? el('p', {}, 'Le montagne dove hai lasciato un\'orma possono diventare un ', el('a', { href: print3d, target: '_blank', rel: 'noopener' }, 'modellino in 3D'), '.') : null,
     el('p', { class: 'muted' }, 'Nasce da ', el('a', { href: 'https://waander.it', target: '_blank', rel: 'noopener' }, 'waander.it'), ', esplorazioni e cammini a piedi.'),
-    el('p', { class: 'muted', text: 'Versione 1.5 · gennaio 2027 · Mappe © OpenStreetMap, OpenTopoMap, Esri.' })));
+    el('p', { class: 'muted', text: 'Versione 1.7 · gennaio 2027 · Mappe © OpenStreetMap, OpenTopoMap, Esri.' })));
 }
 $('#brandBtn').addEventListener('click', openAbout);
 
 /* ---------- avvio ---------- */
 (async () => {
   try { const all = await dbAll(); thoughts = all.filter(x => x.kind !== 'recv'); friends = all.filter(x => x.kind === 'recv'); }
-  catch { toast('Archivio non disponibile in questo browser'); }
+  catch { toast('Questo browser non può tenere le orme'); }
   // un'orma arrivata da un link: si legge e si toglie dall'indirizzo, così non resta tra i preferiti né si ripete
   const takeHash = () => {
     if (!/^#o=/.test(location.hash)) return { arrived: null, bad: false };
@@ -1433,7 +1441,7 @@ $('#brandBtn').addEventListener('click', openAbout);
   window.addEventListener('hashchange', () => {
     const h = takeHash();
     if (h.arrived) { showView('map'); openArrival(h.arrived); }
-    else if (h.bad) toast('Questo link non contiene un\'orma leggibile: forse si è tagliato copiandolo.');
+    else if (h.bad) toast('Questo link non si legge: forse è stato tagliato.');
   });
   renderPins(); renderList();
   window.HT = {
@@ -1458,7 +1466,7 @@ $('#brandBtn').addEventListener('click', openAbout);
   for (const t of thoughts) if (!t.enriched || t.region === undefined || (t.placeV !== 2 && !t.placeEdited)) enrichQueue.push(t);
   runEnrich();
   if (arrived) openArrival(arrived);
-  else if (badLink) toast('Questo link non contiene un\'orma leggibile: forse si è tagliato copiandolo.');
+  else if (badLink) toast('Questo link non si legge: forse è stato tagliato.');
   if (!arrived) goToMe(true);   // chi arriva da un'orma non si vede chiedere subito la posizione
   if (askInstall && !arrived) setTimeout(openInstall, 600);
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
