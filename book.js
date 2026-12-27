@@ -57,7 +57,7 @@ function docHTML(list, opts = {}) {
   for (const t of all) {
     const d = new Date(t.created), m = monthFmt.format(d);
     if (m !== month) { month = m; parts.push(`<h2>${esc(m.charAt(0).toUpperCase() + m.slice(1))}</h2>`); }
-    const head = [fr ? (t.from ? `da ${t.from}` : 'da un amico') : null, `${dayFmt.format(d)}, ${timeFmt.format(d)}`, t.place, altTxt(t)].filter(Boolean).join(' · ');
+    const head = [fr ? ((t.alias || t.from) ? `da ${t.alias || t.from}` : 'da un amico') : null, `${dayFmt.format(d)}, ${timeFmt.format(d)}`, t.place, altTxt(t)].filter(Boolean).join(' · ');
     const links = [`<a href="${esc(mapsLink(t))}">Sulla mappa</a>${fr && t.rounded ? ' (zona)' : ''}`];
     if (t.photoFileId) links.push(`<a href="https://drive.google.com/file/d/${encodeURIComponent(t.photoFileId)}/view">Foto</a>`);
     const th = opts.thumb ? opts.thumb(t) : null;

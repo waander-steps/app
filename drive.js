@@ -157,7 +157,7 @@ const serialize = t => ({
   app: 'Waander Steps', v: 2, id: t.id, created: t.created, text: t.text,
   lat: t.lat, lon: t.lon, alt: t.alt ?? null, altGps: t.altGps ?? null, acc: t.acc ?? null,
   place: t.place ?? null, country: t.country ?? null, region: t.region ?? null, edited: t.edited ?? null, placeEdited: !!t.placeEdited, placeV: t.placeV ?? null,
-  photoFileId: t.photoFileId ?? null, photoName: t.photoName ?? null, frame: t.frame ?? null
+  photoFileId: t.photoFileId ?? null, photoName: t.photoName ?? null
 });
 const validRemote = d => d && typeof d.text === 'string' && isFinite(d.lat) && isFinite(d.lon) && typeof d.created === 'string';
 
@@ -246,7 +246,7 @@ async function runSync() {
         const d = await api(`/files/${encodeURIComponent(f.id)}?alt=media`);
         if (validRemote(d)) {
           Object.assign(t, { text: d.text, place: d.place ?? t.place, country: d.country ?? t.country, alt: d.alt ?? t.alt,
-            region: d.region !== undefined ? d.region : t.region, edited: d.edited ?? t.edited ?? null, placeEdited: !!d.placeEdited || !!t.placeEdited, placeV: d.placeV ?? t.placeV ?? null, frame: d.frame !== undefined ? HT.okFrame(d.frame) : t.frame ?? null, thumb: null });
+            region: d.region !== undefined ? d.region : t.region, edited: d.edited ?? t.edited ?? null, placeEdited: !!d.placeEdited || !!t.placeEdited, placeV: d.placeV ?? t.placeV ?? null, thumb: null });
           if (d.text !== undefined) changed++;
         }
         t.rmod = f.modifiedTime; await HT.save(t);
@@ -259,7 +259,7 @@ async function runSync() {
         alt: d.alt ?? null, altGps: d.altGps ?? null, acc: d.acc ?? null,
         place: d.place ?? null, country: d.country ?? null, region: d.region !== undefined ? d.region : undefined, edited: d.edited ?? null, placeEdited: !!d.placeEdited, placeV: d.placeV ?? null,
         enriched: d.place != null, rmod: f.modifiedTime || null,
-        fileId: f.id, photoFileId: d.photoFileId || null, photoName: d.photoName || null, frame: HT.okFrame(d.frame), photo: null, synced: true, named: (d.v || 1) >= 2
+        fileId: f.id, photoFileId: d.photoFileId || null, photoName: d.photoName || null, photo: null, synced: true, named: (d.v || 1) >= 2
       };
       if (t.photoFileId) { try { t.photo = await api(`/files/${encodeURIComponent(t.photoFileId)}?alt=media`, { blob: true }); } catch (e) { if (e.auth) throw e; } }
       await HT.add(t); have.add(tid); added++;
@@ -299,7 +299,7 @@ async function runSync() {
 const thumbsOn = () => (window.HT_CONFIG || {}).diaryThumbs !== false && !get('noThumbs');
 const sigOf = list => {
   let h = 5381;
-  const str = (thumbsOn() ? 'm3|' : '') + list.map(t => `${t.id}:${t.text}:${t.place || ''}:${t.region || ''}:${t.alt ?? ''}:${t.photoFileId || ''}:${t.frame ?? ''}`).sort().join('|');
+  const str = (thumbsOn() ? 'm2|' : '') + list.map(t => `${t.id}:${t.text}:${t.place || ''}:${t.region || ''}:${t.alt ?? ''}:${t.photoFileId || ''}${t.alias ? ':' + t.alias : ''}${t.front ? ':m' : ''}`).sort().join('|');
   for (let k = 0; k < str.length; k++) h = ((h << 5) + h + str.charCodeAt(k)) | 0;
   return list.length + '-' + (h >>> 0).toString(36);
 };
@@ -468,7 +468,7 @@ async function listFriends(ff) {
 }
 const serializeFriend = f => ({
   app: 'Waander Steps', v: 2, kind: 'recv', oid: f.oid, created: f.created, text: f.text, lat: f.lat, lon: f.lon, alt: f.alt ?? null,
-  place: f.place ?? null, region: f.region ?? null, country: f.country ?? null, from: f.from || '', rounded: !!f.rounded, recv: f.recv || null
+  place: f.place ?? null, region: f.region ?? null, country: f.country ?? null, from: f.from || '', alias: f.alias || null, rounded: !!f.rounded, recv: f.recv || null
 });
 async function syncFriends(folder) {
   const HT = window.HT, res = { added: 0, removed: 0 };
@@ -493,13 +493,17 @@ async function syncFriends(folder) {
   const pushed = new Set();
   for (const f of HT.friends().slice()) {
     if (f.synced && f.fileId) continue;
-    if (byFid.has(f.oid)) { f.fileId = byFid.get(f.oid); }
+    if (byFid.has(f.oid)) {
+      f.fileId = byFid.get(f.oid);
+      // il nome scelto da te è cambiato: si aggiorna il file che c'è già
+      if (f.aliasDirty) await updateMedia(f.fileId, new Blob([JSON.stringify(serializeFriend(f), null, 1)], { type: 'application/json' }));
+    }
     else {
       const body = new Blob([JSON.stringify(serializeFriend(f), null, 1)], { type: 'application/json' });
       f.fileId = (await uploadNew({ name: B.friendBase(f) + '.json', description: B.describe(f), mimeType: 'application/json', parents: [ff], appProperties: { ht: 'friend', fid: f.oid } }, body)).id;
       byFid.set(f.oid, f.fileId);
     }
-    f.synced = true; pushed.add(f.oid);
+    f.synced = true; f.aliasDirty = false; pushed.add(f.oid);
     await HT.save(f);
   }
   // 3. orme tenute su un altro dispositivo
@@ -538,7 +542,7 @@ async function writeFriendsBook(folder) {
   }
   for (let k = 0; k < vols.length; k++) {
     const vol = String(k + 1), list = vols[k];
-    let sig = 'f|' + sigOf(list);
+    let sig = 'f2|' + sigOf(list);
     if (ids[vol] && sigs[vol] === sig) continue;
     const thumbs = new Map();
     if (thumbsOn() && HT.thumb) for (const t of list) { try { thumbs.set(t.id, await HT.thumb(t)); } catch { /* senza miniatura */ } }
@@ -609,5 +613,5 @@ function init() {
   if (back || tokenValid()) runSync(); else auto();
 }
 
-window.HTDrive = { init, auto, forget, menuNode, tap, redirect: REDIRECT };
+window.HTDrive = { init, auto, forget, menuNode, tap, redirect: REDIRECT, linked: () => !!get('linked') };
 })();
