@@ -474,7 +474,8 @@ window.addEventListener('online', () => {
 
 /* ---------- dettaglio ---------- */
 function openDetail(t) {
-  const actions = el('div', { class: 'row' },
+  // i pulsanti restano sempre in vista, in fondo al foglio, anche con una foto alta o un testo lungo
+  const actions = el('div', { class: 'row actions' },
     el('button', { class: 'btn primary', type: 'button', onclick: () => postcard(t) }, 'Manda a un amico'),
     el('button', { class: 'btn ghost', type: 'button', onclick: () => { showView('map'); closeSheet(); map.setView([t.lat, t.lon], 16); } }, 'Sulla mappa'),
     el('button', { class: 'btn ghost', type: 'button', onclick: () => editText(t, quote, actions) }, 'Correggi'),
@@ -485,10 +486,10 @@ function openDetail(t) {
     el('p', { class: 'meta', text: `${fmtDate(t.created)}, ore ${fmtTime(t.created)}` + (t.edited ? ' · corretto' : '') }),
     quote,
     el('p', { class: 'muted', text: placeLine(t) }),
-    actions,
     (cfgUrl('print3dUrl') && t.alt != null && t.alt >= 700)
       ? el('p', { class: 'small three-link' }, el('a', { href: `${cfgUrl('print3dUrl')}${cfgUrl('print3dUrl').includes('?') ? '&' : '?'}${new URLSearchParams({ luogo: t.place || '', lat: t.lat.toFixed(5), lon: t.lon.toFixed(5), quota: String(t.alt) })}`, target: '_blank', rel: 'noopener' }, 'Questa montagna in 3D →'))
-      : null));
+      : null,
+    actions));
 }
 /* correggere il testo: la correzione va nel Drive, nel nome dei file, nel diario e negli altri dispositivi */
 function editText(t, quote, actions) {
@@ -570,8 +571,11 @@ const coordParts = t => [   // un'orma mandata "solo la zona" non mostra decimal
   `${Math.abs(t.lon).toFixed(t.rounded ? 2 : 5).replace('.', ',')}° ${t.lon >= 0 ? 'E' : 'O'}`
 ];
 
-const CARD_V = 4;   // cambia quando cambia il disegno: le miniature vecchie si rifanno
-const cardKey = t => [CARD_V, t.from || '', t.text, t.place || '', t.region || '', t.country || '', t.alt ?? '', t.photo ? t.photo.size : 0].join('|');
+const CARD_V = 5;   // cambia quando cambia il disegno: le miniature vecchie si rifanno
+const cardKey = t => [CARD_V, t.from || '', t.text, t.place || '', t.region || '', t.country || '', t.alt ?? '', t.photo ? t.photo.size : 0, t.frame ?? ''].join('|');
+/* il fronte della cartolina: le sue proporzioni sono quelle del riquadro da spostare sulla foto */
+const FRONT = 820 / 968;
+const okFrame = v => typeof v === 'number' && isFinite(v) && v >= 0 && v <= 1 ? Math.round(v * 1000) / 1000 : null;
 let fontsReady = null;
 const loadFonts = () => fontsReady || (fontsReady = Promise.all([document.fonts.load('700 56px Caveat'), document.fonts.load('600 24px "Instrument Sans"'),
   document.fonts.load('700 24px "Instrument Sans"'), document.fonts.load('40px "Special Elite"')]).catch(() => {}));
@@ -689,10 +693,29 @@ async function renderCard(t, opts = {}) {
   // fronte: la foto, o la quota disegnata con l'orma
   const P = { x: 56, y: 56, w: 820, h: H - 112 };
   if (t.photo) {
-    const img = await loadImg(t.photo);
-    const s = Math.max(P.w / img.naturalWidth, P.h / img.naturalHeight);
-    const sw = P.w / s, sh = P.h / s;
-    g.drawImage(img, (img.naturalWidth - sw) / 2, (img.naturalHeight - sh) / 2, sw, sh, P.x, P.y, P.w, P.h);
+    // di solito la foto intera, su uno sfondo fatto della stessa foto sfocata; oppure il riquadro scelto trascinandolo
+    const img = await loadImg(t.photo), iw = img.naturalWidth, ih = img.naturalHeight;
+    const cover = Math.max(P.w / iw, P.h / ih), fit = Math.min(P.w / iw, P.h / ih);
+    const sw = P.w / cover, sh = P.h / cover, dw = iw * fit, dh = ih * fit;
+    const framed = typeof t.frame === 'number';
+    if (framed || (P.w - dw) + (P.h - dh) < 0.05 * P.w) {
+      const pos = framed ? Math.min(1, Math.max(0, t.frame)) : 0.5;
+      g.drawImage(img, (iw - sw) * pos, (ih - sh) * pos, sw, sh, P.x, P.y, P.w, P.h);
+    } else {
+      // la sfocatura: rimpicciolita molto e poi riallargata a passi, così funziona su ogni telefono
+      let src = img, sx = (iw - sw) / 2, sy = (ih - sh) / 2, cw = sw, ch = sh;
+      for (const k of [28, 112]) {
+        const m = el('canvas', { width: k, height: Math.round(k * P.h / P.w) }), mg = m.getContext('2d');
+        mg.imageSmoothingQuality = 'high'; mg.drawImage(src, sx, sy, cw, ch, 0, 0, m.width, m.height);
+        src = m; sx = 0; sy = 0; cw = m.width; ch = m.height;
+      }
+      g.save(); g.imageSmoothingQuality = 'high';
+      g.drawImage(src, P.x, P.y, P.w, P.h);
+      g.fillStyle = 'rgba(11,30,26,.30)'; g.fillRect(P.x, P.y, P.w, P.h);
+      g.shadowColor = 'rgba(0,0,0,.35)'; g.shadowBlur = 18;
+      g.drawImage(img, P.x + (P.w - dw) / 2, P.y + (P.h - dh) / 2, dw, dh);
+      g.restore();
+    }
   } else {
     g.fillStyle = DEEP; g.fillRect(P.x, P.y, P.w, P.h);
     g.save(); g.beginPath(); g.rect(P.x, P.y, P.w, P.h); g.clip();
@@ -839,7 +862,17 @@ async function shareOrma({ blob, name, text, link, after }) {
     if (file && navigator.canShare && navigator.canShare({ files: [file], text })) { await navigator.share({ files: [file], text, title: APP }); return; }
     if (navigator.share) { await navigator.share({ text, title: APP }); return; }
   } catch (e) { if (e && e.name === 'AbortError') return; }
+  // la condivisione non c'è o non è riuscita: solo allora il link da copiare
   if (!(await copyLink(link)) && after) after.replaceChildren(linkBox(link));
+}
+/* la cartolina da sola, come una volta: un'immagine che si apre ovunque, senza link */
+async function shareCard(blob, name) {
+  const file = new File([blob], name, { type: 'image/jpeg' });
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: APP }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  download(blob, name);
+  toast('Cartolina salvata: mandala come una foto');
 }
 async function postcard(t) {
   openSheet(el('div', { class: 'detail' }, el('p', { class: 'muted', text: 'Preparo la cartolina…' })), { tall: true });
@@ -869,28 +902,74 @@ async function postcard(t) {
   const fileName = `cartolina-${t.created.slice(0, 10)}.jpg`;
   openSheet(el('div', { class: 'detail send' },
     img,
-    el('h3', { text: 'Manda questa orma' }),
-    el('label', { for: 'signIn', class: 'muted small', text: 'Firma, la vede chi riceve' }), nameIn,
+    t.photo ? el('button', { class: 'linkbtn frame-btn', type: 'button', onclick: () => frameEditor(t) }, 'Sposta la foto nel riquadro') : null,
+    el('h3', { text: 'Manda questa cartolina' }),
+    el('label', { for: 'signIn', class: 'muted small', text: 'Firma' }), nameIn,
     el('div', { class: 'choice', role: 'radiogroup', 'aria-label': 'Posizione' },
       el('label', {}, exact, ' Posizione esatta'),
       el('label', {}, zone, ' Solo la zona, circa 1 km')),
-    el('p', { class: 'muted small', text: 'Chi riceve il link vede il pensiero, il luogo e la posizione, e può inoltrarlo. Un\'orma mandata non si ritira: resta com\'era anche se poi la correggi o la elimini. La foto non viaggia, solo la cartolina.' }),
-    el('div', { class: 'row' },
-      el('button', { class: 'btn primary', type: 'button', onclick: async () => {
+    el('button', { class: 'btn primary wide-btn', type: 'button', onclick: async () => {
+      keep(); await draw(); await shareCard(blob, fileName);
+    } }, 'Manda la cartolina'),
+    el('div', { class: 'second' },
+      el('button', { class: 'btn ghost', type: 'button', onclick: async () => {
         const n = keep(); await draw();
         const link = ormaLink(t, zone.checked);
-        const text = `${n ? n + ' ti manda' : 'Ti mando'} un'orma${t.place ? ' da ' + t.place : ''}. Aprila con Waander Steps:\n${link}`;
+        const text = `${n ? n + ' ti manda' : 'Ti mando'} un'orma${t.place ? ' da ' + t.place : ''}. Toccala per tenerla sulla tua mappa:\n${link}`;
         await shareOrma({ blob, name: fileName, text, link, after });
-      } }, 'Manda l\'orma'),
-      el('button', { class: 'btn ghost', type: 'button', onclick: async () => {
-        keep(); const link = ormaLink(t, zone.checked);
-        if (!(await copyLink(link))) after.replaceChildren(linkBox(link));
-      } }, 'Copia link'),
+      } }, 'Manda la cartolina con il link'),
+      el('p', { class: 'muted small', text: 'Con il link chi la riceve può tenere l\'orma sulla sua mappa: nell\'app se ha Steps, nel browser se non ce l\'ha. Un\'orma mandata non si ritira: resta com\'era anche se poi la correggi o la elimini. La foto non viaggia nel link.' })),
+    after,
+    el('div', { class: 'row' },
       el('button', { class: 'btn ghost', type: 'button', onclick: async () => { keep(); await draw(); download(blob, fileName); } }, 'Salva immagine'),
       el('button', { class: 'btn ghost push', type: 'button', onclick: () => openDetail(t) }, 'Indietro')),
-    after,
     cardOffer(t)),
     { tall: true, onClose: () => { if (u) URL.revokeObjectURL(u); } });
+}
+/* scegliere che parte della foto va sulla cartolina: un riquadro con le proporzioni vere, da trascinare */
+function frameEditor(t) {
+  const pic = el('img', { src: photoURL(t), alt: 'La foto dell\'orma', draggable: 'false' });
+  const box = el('div', { class: 'fr-box', 'aria-hidden': 'true' });
+  const wrapEl = el('div', { class: 'fr-wrap' }, pic, box);
+  let pos = typeof t.frame === 'number' ? t.frame : 0.5, axis = 'x', free = 0;
+  const place = () => {
+    const W = pic.clientWidth, H = pic.clientHeight;
+    if (!W || !H) return;
+    let bw, bh;
+    if (W / H > FRONT) { bh = H; bw = H * FRONT; axis = 'x'; free = W - bw; }
+    else { bw = W; bh = W / FRONT; axis = 'y'; free = H - bh; }
+    box.style.width = bw + 'px'; box.style.height = bh + 'px';
+    box.style.left = (axis === 'x' ? free * pos : 0) + 'px'; box.style.top = (axis === 'y' ? free * pos : 0) + 'px';
+    hint.textContent = free < 6 ? 'Questa foto ha già quasi le proporzioni della cartolina.' : `Trascina il riquadro ${axis === 'x' ? 'a destra o a sinistra' : 'in su o in giù'}: quello che c'è dentro va sulla cartolina.`;
+  };
+  const hint = el('p', { class: 'muted small' });
+  let p0 = null, start = 0;
+  wrapEl.addEventListener('pointerdown', e => { p0 = axis === 'x' ? e.clientX : e.clientY; start = pos; wrapEl.setPointerCapture(e.pointerId); e.preventDefault(); });
+  wrapEl.addEventListener('pointermove', e => {
+    if (p0 == null || free < 1) return;
+    pos = Math.min(1, Math.max(0, start + ((axis === 'x' ? e.clientX : e.clientY) - p0) / free)); place();
+  });
+  const end = () => { p0 = null; };
+  wrapEl.addEventListener('pointerup', end); wrapEl.addEventListener('pointercancel', end);
+  pic.addEventListener('load', place);
+  const save = async v => {
+    if ((t.frame ?? null) !== v) {
+      t.frame = v; t.thumb = null; t.synced = false;
+      try { await dbPut(t); } catch { toast('Salvataggio non riuscito'); return; }
+      driveAuto();
+    }
+    postcard(t);
+  };
+  openSheet(el('div', { class: 'detail framing' },
+    el('h3', { text: 'La foto sulla cartolina' }),
+    wrapEl, hint,
+    el('div', { class: 'row' },
+      el('button', { class: 'btn primary', type: 'button', onclick: () => save(okFrame(pos)) }, 'Usa questo riquadro'),
+      el('button', { class: 'btn ghost', type: 'button', onclick: () => save(null) }, 'Foto intera'),
+      el('button', { class: 'btn ghost push', type: 'button', onclick: () => postcard(t) }, 'Annulla'))),
+    { tall: true });
+  requestAnimationFrame(place);
+  setTimeout(place, 260);
 }
 
 /* ---------- le orme degli amici ---------- */
@@ -898,34 +977,63 @@ const friendCoords = f => f.rounded
   ? `${Math.abs(f.lat).toFixed(2)}° ${f.lat >= 0 ? 'N' : 'S'} · ${Math.abs(f.lon).toFixed(2)}° ${f.lon >= 0 ? 'E' : 'O'} (zona)`
   : coordStr(f);
 const friendPlace = f => [f.place, f.alt != null ? `${f.alt.toLocaleString('it-IT')} m` : null, friendCoords(f)].filter(Boolean).join(' · ');
-function openFriend(f) {
-  const actions = el('div', { class: 'row' },
-    el('button', { class: 'btn primary', type: 'button', onclick: () => friendCard(f) }, 'Cartolina'),
-    el('button', { class: 'btn ghost', type: 'button', onclick: () => { showView('map'); closeSheet(); map.setView([f.lat, f.lon], f.rounded ? 13 : 16); } }, 'Sulla mappa'),
-    el('button', { class: 'btn danger push', type: 'button', onclick: () => askDeleteFriend(f, actions) }, 'Elimina'));
-  openSheet(el('div', { class: 'detail' },
-    el('p', { class: 'from', text: fromLine(f) }),
-    el('p', { class: 'meta', text: `${fmtDate(f.created)}, ore ${fmtTime(f.created)}` }),
-    el('blockquote', { text: f.text }),
-    el('p', { class: 'muted', text: friendPlace(f) }),
-    el('p', { class: 'muted small', text: `Ricevuta il ${fmtDate(f.recv)}. Le orme degli amici non si correggono: sono come te le hanno mandate.` }),
-    actions));
+/* l'orma di un amico non ha foto: si mostra con un pezzetto di mappa vera del posto, il pensiero scritto a mano e la firma.
+   Senza rete la mappa non arriva: al suo posto il francobollo del luogo, così il riquadro non resta mai vuoto */
+let mini = null;
+function dropMini() { if (mini) { try { mini.remove(); } catch { /* nulla */ } mini = null; } }
+function miniPaper(box, o) {
+  dropMini();
+  box.className = 'om-map paper';
+  const st = drawStamp(o);
+  st.className = 'om-stamp';
+  box.replaceChildren(st, el('span', { class: 'om-where', text: [o.place, o.region].filter(Boolean).join(', ') || friendCoords(o) }));
 }
-async function friendCard(f) {
-  openSheet(el('div', { class: 'detail' }, el('p', { class: 'muted', text: 'Preparo la cartolina…' })), { tall: true });
-  const blob = await cardBlob(await renderCard(f));
-  if (sheet.hidden) return;
-  const u = URL.createObjectURL(blob), after = el('div');
-  const fileName = `cartolina-${f.created.slice(0, 10)}.jpg`;
+function startMini(box, o) {
+  if (!box.isConnected) return;
+  if (!navigator.onLine) { miniPaper(box, o); return; }
+  dropMini();
+  const base = Object.values(BASES).find(l => map.hasLayer(l)) || osm;
+  const m = L.map(box, { zoomControl: false, attributionControl: true, dragging: false, touchZoom: false, scrollWheelZoom: false,
+    doubleClickZoom: false, boxZoom: false, keyboard: false, tap: false, fadeAnimation: false });
+  m.attributionControl.setPrefix(false);
+  mini = m;
+  const zoom = o.rounded ? 13 : 15;
+  m.setView([o.lat, o.lon], Math.min(zoom, base.options.maxZoom || 19));
+  let loaded = 0, failed = 0;
+  const layer = L.tileLayer(base._url, { ...base.options }).addTo(m);
+  layer.on('tileload', () => { loaded++; });
+  layer.on('tileerror', () => { failed++; if (!loaded && failed >= 3 && mini === m) miniPaper(box, o); });
+  setTimeout(() => { if (mini === m && !loaded) miniPaper(box, o); }, 6000);
+  if (o.rounded) L.circle([o.lat, o.lon], { radius: 700, color: '#0b5e4a', weight: 2, fillColor: '#00bd8c', fillOpacity: 0.18 }).addTo(m);
+  else L.marker([o.lat, o.lon], { icon: friendIcon(o), interactive: false, keyboard: false }).addTo(m);
+  setTimeout(() => { if (mini === m) m.invalidateSize({ animate: false }); }, 260);
+}
+function ormaView(o, onMap) {
+  const box = el('div', { class: 'om-map', role: 'button', tabindex: '0', 'aria-label': 'Mostra l\'orma sulla mappa grande' });
+  box.addEventListener('click', onMap);
+  box.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onMap(); } });
+  requestAnimationFrame(() => startMini(box, o));
+  return el('div', { class: 'om' },
+    box,
+    el('div', { class: 'om-body' },
+      el('p', { class: 'om-text', text: o.text }),
+      el('p', { class: 'om-sign', text: o.from ? `— ${o.from}` : '' }),
+      el('p', { class: 'om-meta', text: `${fmtDate(o.created)} · ${friendPlace(o)}` })));
+}
+function openFriend(f) {
+  const onMap = () => { showView('map'); closeSheet(); map.setView([f.lat, f.lon], f.rounded ? 13 : 16); };
+  const actions = el('div', { class: 'row actions' },
+    el('button', { class: 'btn primary', type: 'button', onclick: () => shareOrma({ link: f.link, after,
+      text: `Un'orma ${fromLine(f)}${f.place ? ', ' + f.place : ''}. Toccala per tenerla sulla tua mappa:\n${f.link}` }) }, 'Inoltra'),
+    el('button', { class: 'btn ghost', type: 'button', onclick: onMap }, 'Sulla mappa'),
+    el('button', { class: 'btn danger push', type: 'button', onclick: () => askDeleteFriend(f, actions) }, 'Elimina'));
+  const after = el('div');
   openSheet(el('div', { class: 'detail' },
-    el('img', { class: 'card-img', src: u, alt: 'Cartolina dell\'orma' }),
-    el('div', { class: 'row' },
-      el('button', { class: 'btn primary', type: 'button', onclick: () => shareOrma({ blob, name: fileName, link: f.link, after,
-        text: `Un'orma ${fromLine(f)}${f.place ? ', ' + f.place : ''}. Aprila con Waander Steps:\n${f.link}` }) }, 'Inoltra'),
-      el('button', { class: 'btn ghost', type: 'button', onclick: () => download(blob, fileName) }, 'Salva immagine'),
-      el('button', { class: 'btn ghost push', type: 'button', onclick: () => openFriend(f) }, 'Indietro')),
-    after),
-    { tall: true, onClose: () => URL.revokeObjectURL(u) });
+    el('p', { class: 'from', text: `Un'orma ${fromLine(f)}` }),
+    ormaView(f, onMap),
+    el('p', { class: 'muted small', text: `Ricevuta il ${fmtDate(f.recv)}. Le orme degli amici non si correggono: sono come te le hanno mandate.` }),
+    after,
+    actions), { onClose: dropMini });
 }
 function askDeleteFriend(f, actions) {
   actions.replaceChildren(
@@ -989,9 +1097,9 @@ async function openArrival(o) {
   const have = friends.find(f => f.oid === o.oid);
   const temp = mine || have ? null : L.marker([o.lat, o.lon], { icon: friendIcon(o), title: snippet(o.text) }).addTo(map);
   centerAbove([o.lat, o.lon], o.rounded ? 13 : 15);
-  const img = el('img', { class: 'card-img', alt: 'Cartolina dell\'orma' });
   const foot = el('div');
-  let u = null, kept = false;
+  let kept = false, note = null;
+  const onMap = () => closeSheet();
   const copyBtn = () => el('button', { class: 'btn ghost', type: 'button', onclick: async () => { if (!(await copyLink(o.link))) foot.append(linkBox(o.link)); } }, 'Copia il link');
   const installNote = () => standalone() ? null : el('div', { class: 'give' },
     el('p', {}, el('strong', { text: 'Waander Steps è un diario di pensieri lasciati nei luoghi.' }), ' Gratuito, senza account: le orme restano nel tuo telefono.'),
@@ -1007,8 +1115,9 @@ async function openArrival(o) {
     kept = true; askPersist();
     if (temp) map.removeLayer(temp);
     renderPins(); renderList();
-    keepBtn.remove(); notNow.remove();
-    foot.replaceChildren(el('p', { class: 'ok', text: `Tenuta. La trovi sulla mappa, in verde, tra le orme degli amici.` }), installNote());
+    keepBtn.remove(); notNow.remove(); if (note) note.remove();
+    // installNote() è vuota quando Steps è già installata: niente da aggiungere (prima qui compariva "null")
+    foot.replaceChildren(...[el('p', { class: 'ok', text: 'Tenuta. La trovi sulla mappa, in verde, tra le orme degli amici.' }), installNote()].filter(Boolean));
     driveAuto();
   } }, 'Tienila tra le mie orme');
   const notNow = el('button', { class: 'btn ghost', type: 'button', onclick: () => closeSheet() }, 'Non ora');
@@ -1017,22 +1126,16 @@ async function openArrival(o) {
   else if (have) row.append(el('p', { class: 'muted', text: 'Questa orma ce l\'hai già, tra quelle degli amici.' }),
     el('button', { class: 'btn ghost', type: 'button', onclick: () => openFriend(have) }, 'Aprila'));
   else row.append(keepBtn, notNow);
+  note = isIOS() && !standalone() && !mine && !have ? el('div', { class: 'note' },
+    el('p', { class: 'muted small', text: 'Hai già Steps sulla schermata Home? Su iPhone Safari e l\'app hanno archivi separati: copia il link e incollalo nell\'app, menu ⋯ › Incolla un\'orma.' }),
+    copyBtn()) : null;
   openSheet(el('div', { class: 'detail arrival' },
     el('p', { class: 'from', text: `Un'orma ${fromLine(o)}` }),
-    img,
-    el('blockquote', { text: o.text }),
-    el('p', { class: 'muted', text: `${fmtDate(o.created)} · ${friendPlace(o)}` }),
+    ormaView(o, onMap),
     inAppBrowser() ? el('p', { class: 'warn', text: 'Sei nel browser interno di un\'app: per tenere l\'orma aprila in Chrome o in Safari (menu ⋯ › Apri nel browser), altrimenti qui non resta.' }) : null,
-    isIOS() && !standalone() && !mine && !have ? el('div', { class: 'note' },
-      el('p', { class: 'muted small', text: 'Hai già Steps sulla schermata Home? Su iPhone Safari e l\'app hanno archivi separati: copia il link e incollalo nell\'app, menu ⋯ › Incolla un\'orma.' }),
-      copyBtn()) : null,
+    note,
     row, foot),
-    { tall: true, onClose: () => { if (u) URL.revokeObjectURL(u); if (temp && !kept) { map.removeLayer(temp); toast('Non l\'hai tenuta: se cambi idea, riapri il link.'); } } });
-  try {
-    const blob = await cardBlob(await renderCard({ ...o, id: o.oid, kind: 'recv', photo: null }));
-    if (!img.isConnected) return;
-    u = URL.createObjectURL(blob); img.src = u;
-  } catch { img.remove(); }
+    { tall: true, onClose: () => { dropMini(); if (temp && !kept) { map.removeLayer(temp); toast('Non l\'hai tenuta: se cambi idea, riapri il link.'); } } });
 }
 
 /* sotto la cartolina: una volta sola l'invito a sostenere l'app; sopra i 700 metri il modellino 3D */
@@ -1215,7 +1318,7 @@ async function exportAll(btn) {
     zip.file('Le mie orme.kml', B.kml(thoughts));
     zip.file(DATA_FILE, JSON.stringify({ app: APP, version: 2, exported: new Date().toISOString(),
       thoughts: thoughts.map(t => ({ id: t.id, created: t.created, text: t.text, lat: t.lat, lon: t.lon, alt: t.alt ?? null, altGps: t.altGps ?? null,
-        acc: t.acc ?? null, place: t.place ?? null, country: t.country ?? null, region: t.region ?? null, placeEdited: !!t.placeEdited, placeV: t.placeV ?? null, photoFile: names.get(t.id) || null })),
+        acc: t.acc ?? null, place: t.place ?? null, country: t.country ?? null, region: t.region ?? null, placeEdited: !!t.placeEdited, placeV: t.placeV ?? null, frame: t.frame ?? null, photoFile: names.get(t.id) || null })),
       friends: friends.map(f => ({ oid: f.oid, created: f.created, text: f.text, lat: f.lat, lon: f.lon, alt: f.alt ?? null, place: f.place ?? null,
         region: f.region ?? null, country: f.country ?? null, from: f.from || '', rounded: !!f.rounded, link: f.link || null, recv: f.recv || null })) }, null, 1));
     zip.file('Leggimi.txt', 'Le mie orme, esportate da Waander Steps.\n\nApri «Atlante delle mie orme.html» nel browser: mappa, orme e foto insieme.\nLe foto sono nella cartella «foto». «Le mie orme.kml» si apre in Google Earth e Google My Maps.\nPer rimettere tutto nell\'app: Menu → Ripristina, e scegli questo ZIP.\n');
@@ -1232,7 +1335,7 @@ async function exportAll(btn) {
 const okThought = raw => raw && typeof raw.id === 'string' && isFinite(raw.lat) && isFinite(raw.lon) && typeof raw.text === 'string' && typeof raw.created === 'string';
 const clean = raw => ({ id: raw.id, created: raw.created, text: raw.text, lat: +raw.lat, lon: +raw.lon, alt: raw.alt ?? null, altGps: raw.altGps ?? null,
   acc: raw.acc ?? null, place: raw.place ?? null, country: raw.country ?? null, region: raw.region === undefined ? undefined : raw.region, placeEdited: !!raw.placeEdited, placeV: raw.placeV ?? null, enriched: raw.place != null,
-  fileId: raw.fileId ?? null, photoFileId: raw.photoFileId ?? null, photoName: raw.photoName ?? null, synced: false });
+  fileId: raw.fileId ?? null, photoFileId: raw.photoFileId ?? null, photoName: raw.photoName ?? null, frame: okFrame(raw.frame), synced: false });
 /* un'orma ricevuta salvata altrove (backup, Drive): ripulita come quando arriva da un link */
 function friendFrom(d) {
   if (!d || typeof d.oid !== 'string') return null;
@@ -1290,7 +1393,7 @@ function openMenu() {
     el('p', { class: 'muted', text: `${thoughts.length} ${thoughts.length === 1 ? 'pensiero tuo' : 'pensieri tuoi'}` + (friends.length ? ` e ${friends.length} ${friends.length === 1 ? 'orma ricevuta' : 'orme ricevute'}` : '') + ' su questo dispositivo.' }),
     window.HTDrive ? window.HTDrive.menuNode() : null,
     el('button', { class: 'btn ghost wide', type: 'button', onclick: e => exportAll(e.currentTarget) }, 'Esporta tutto (ZIP con atlante e foto)'),
-    el('button', { class: 'btn ghost wide', type: 'button', onclick: pasteOrma }, 'Incolla un\'orma ricevuta'),
+    isIOS() && standalone() ? el('button', { class: 'btn ghost wide', type: 'button', onclick: pasteOrma }, 'Incolla un\'orma ricevuta') : null,
     el('button', { class: 'btn ghost wide', type: 'button', onclick: () => $('#imp').click() }, 'Ripristina da uno ZIP o da un backup'),
     standalone() ? null : el('button', { class: 'btn ghost wide', type: 'button', onclick: openInstall }, 'Installa sul telefono'),
     el('p', { class: 'muted', style: 'margin-top:14px', text: 'Mappe © OpenStreetMap. Luoghi: Nominatim. Quote: Open-Meteo.' })));
@@ -1312,7 +1415,7 @@ function openAbout() {
       el('a', { class: 'btn primary', href: support, target: '_blank', rel: 'noopener' }, `Sostieni ${supportName()}`)) : null,
     print3d ? el('p', {}, 'Le montagne dove hai lasciato un\'orma possono diventare un ', el('a', { href: print3d, target: '_blank', rel: 'noopener' }, 'modellino in 3D'), '.') : null,
     el('p', { class: 'muted' }, 'Nasce da ', el('a', { href: 'https://waander.it', target: '_blank', rel: 'noopener' }, 'waander.it'), ', esplorazioni e cammini a piedi.'),
-    el('p', { class: 'muted', text: 'Versione 1.3 · gennaio 2027 · Mappe © OpenStreetMap, OpenTopoMap, Esri.' })));
+    el('p', { class: 'muted', text: 'Versione 1.4 · gennaio 2027 · Mappe © OpenStreetMap, OpenTopoMap, Esri.' })));
 }
 $('#brandBtn').addEventListener('click', openAbout);
 
@@ -1347,7 +1450,8 @@ $('#brandBtn').addEventListener('click', openAbout);
     removeFriend: async f => { await dbDel(f.id); friends = friends.filter(x => x.id !== f.id); },
     friendFrom,
     reopenMenu: () => { if (!sheet.hidden) openMenu(); },
-    thumb: cardThumb
+    thumb: cardThumb,
+    okFrame
   };
   const askInstall = new URLSearchParams(location.search).has('installa');
   if (askInstall) history.replaceState(null, '', location.pathname + location.hash);

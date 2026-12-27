@@ -76,9 +76,9 @@ textarea{width:100%;font:inherit;font-size:17px;padding:12px 14px 26px;border:1p
 .row .push{margin-left:auto}
 .vh{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
 .prev{position:relative;margin-top:12px}
-.prev img{width:100%;max-height:240px;object-fit:cover;border-radius:12px;display:block}
+.prev img{width:100%;max-height:240px;object-fit:contain;background:var(--soft);border-radius:12px;display:block}
 .prev .x{position:absolute;top:8px;right:8px;width:36px;height:36px;border-radius:50%;border:0;background:rgba(0,0,0,.55);color:#fff;font-size:20px}
-.detail .photo{width:100%;max-height:46vh;object-fit:cover;border-radius:14px;display:block;margin-bottom:12px}
+.detail .photo{width:100%;max-height:46vh;object-fit:contain;background:var(--soft);border-radius:14px;display:block;margin-bottom:12px}
 .detail .meta{font-size:14px;color:var(--muted);margin:0}
 .detail blockquote{margin:6px 0 10px;font-size:20px;line-height:1.4;white-space:pre-wrap;overflow-wrap:anywhere}
 .card-img{width:100%;border-radius:6px;display:block;box-shadow:0 2px 10px rgba(16,32,31,.18)}
@@ -178,3 +178,32 @@ input.edit.place{display:block;width:100%;font:inherit;font-size:16px;padding:10
 #items h4.month:first-child{margin-top:0}
 .detail .note{background:var(--soft,rgba(0,0,0,.04));border-radius:12px;padding:10px 12px;margin:8px 0}
 .detail .note .btn{margin-top:4px}
+
+/* 1.4: pulsanti sempre in vista in fondo alla scheda */
+.detail .actions{position:sticky;bottom:calc(-20px - env(safe-area-inset-bottom,0px));z-index:3;background:var(--surface);margin:14px calc(-1*max(20px,env(safe-area-inset-right,0px))) calc(-20px - env(safe-area-inset-bottom,0px)) calc(-1*max(20px,env(safe-area-inset-left,0px)));padding:10px max(20px,env(safe-area-inset-right,0px)) calc(14px + env(safe-area-inset-bottom,0px)) max(20px,env(safe-area-inset-left,0px));border-top:1px solid var(--line)}
+
+/* l'orma di un amico: mappa, pensiero a mano, firma */
+.om{border:1px solid var(--line);border-radius:14px;overflow:hidden;margin:4px 0 10px;background:var(--surface)}
+.om-map{height:180px;background:#e8efe6;position:relative;cursor:pointer;z-index:0}
+.om-map .leaflet-control-attribution{font-size:10px;line-height:1.3}
+.om-map.paper{background:#f6f1e6;display:flex;align-items:center;gap:14px;padding:14px 18px}
+.om-stamp{height:140px;width:auto;transform:rotate(2deg);box-shadow:1px 3px 8px rgba(40,30,10,.25)}
+.om-where{font:400 15px/1.35 "Special Elite","Courier New",monospace;color:#1d2a26}
+.om-body{padding:12px 16px 14px}
+.om-text{font:700 26px/1.15 Caveat,cursive;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.om-sign{font:700 21px/1.1 Caveat,cursive;color:var(--pine);text-align:right;margin:6px 0 0}
+.om-sign:empty{display:none}
+.om-meta{font-size:13px;color:var(--muted);margin:8px 0 0}
+@media (prefers-color-scheme:dark){.om-sign{color:var(--sky)}}
+
+/* mandare: la cartolina prima, il link come seconda scelta */
+.btn.wide-btn{width:100%;margin-top:8px}
+.send .second{margin-top:12px;padding:12px 14px;border-radius:14px;background:var(--soft)}
+.send .second .btn{background:var(--surface)}
+.send .second p{margin:8px 0 0}
+.frame-btn{display:block;margin:8px auto 0;padding:6px 0}
+
+/* il riquadro da spostare sulla foto */
+.fr-wrap{position:relative;width:fit-content;max-width:100%;margin:6px auto 8px;overflow:hidden;border-radius:10px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
+.fr-wrap img{display:block;max-width:100%;max-height:58vh;width:auto;height:auto;pointer-events:none}
+.fr-box{position:absolute;left:0;top:0;border:3px solid #fff;box-shadow:0 0 0 9999px rgba(8,20,18,.55);border-radius:3px;pointer-events:none}
