@@ -49,7 +49,7 @@ function setStatus(s) {
 function tap() {
   if (!CLIENT_ID) return;
   if (tokenValid()) { runSync(); return; }
-  const st = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const st = Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
   put('oauthState', st);
   const p = new URLSearchParams({
     client_id: CLIENT_ID, redirect_uri: REDIRECT, response_type: 'token',
@@ -159,7 +159,6 @@ const serialize = t => ({
   place: t.place ?? null, country: t.country ?? null, region: t.region ?? null, edited: t.edited ?? null, placeEdited: !!t.placeEdited, placeV: t.placeV ?? null,
   photoFileId: t.photoFileId ?? null, photoName: t.photoName ?? null
 });
-const validRemote = d => d && typeof d.text === 'string' && isFinite(d.lat) && isFinite(d.lon) && typeof d.created === 'string';
 
 function forget(t) {
   if (t.kind === 'recv') {
@@ -243,8 +242,8 @@ async function runSync() {
         if (!t || !t.synced || pushed.has(tid) || !f.modifiedTime) continue;
         if (!t.rmod) { t.rmod = f.modifiedTime; await HT.save(t); continue; }
         if (f.modifiedTime <= t.rmod) continue;
-        const d = await api(`/files/${encodeURIComponent(f.id)}?alt=media`);
-        if (validRemote(d)) {
+        const d = HT.sane(await api(`/files/${encodeURIComponent(f.id)}?alt=media`));
+        if (d) {
           Object.assign(t, { text: d.text, place: d.place ?? t.place, country: d.country ?? t.country, alt: d.alt ?? t.alt,
             region: d.region !== undefined ? d.region : t.region, edited: d.edited ?? t.edited ?? null, placeEdited: !!d.placeEdited || !!t.placeEdited, placeV: d.placeV ?? t.placeV ?? null, thumb: null });
           if (d.text !== undefined) changed++;
@@ -252,8 +251,10 @@ async function runSync() {
         t.rmod = f.modifiedTime; await HT.save(t);
         continue;
       }
-      const d = await api(`/files/${encodeURIComponent(f.id)}?alt=media`);
-      if (!validRemote(d)) continue;
+      const raw = await api(`/files/${encodeURIComponent(f.id)}?alt=media`);
+      const d = HT.sane(raw);
+      if (!d) continue;
+      d.v = raw.v;
       const t = {
         id: tid, created: d.created, text: d.text, lat: +d.lat, lon: +d.lon,
         alt: d.alt ?? null, altGps: d.altGps ?? null, acc: d.acc ?? null,
@@ -266,9 +267,14 @@ async function runSync() {
     }
 
     // 4. togli qui ciò che è stato eliminato da un altro dispositivo
+    // con prudenza: se ne mancano più di 3 in una volta, è più probabile una cartella cestinata per sbaglio
+    // che tante orme eliminate altrove. Allora si tengono sul telefono e si rimettono nel Drive
     let removed = 0;
-    for (const t of HT.thoughts().slice()) {
-      if (t.synced && t.fileId && !seen.has(t.id) && !pushed.has(t.id)) { await HT.remove(t); removed++; }
+    const gone = HT.thoughts().filter(t => t.synced && t.fileId && !seen.has(t.id) && !pushed.has(t.id));
+    if (gone.length <= 3) { for (const t of gone) { await HT.remove(t); removed++; } }
+    else {
+      for (const t of gone) { t.synced = false; t.fileId = null; t.photoFileId = null; await HT.save(t); }
+      HT.toast(`Nel Drive mancano ${gone.length} orme: le tengo sul telefono e le rimetto nel Drive`);
     }
 
     // 5. le orme degli amici: non si correggono, quindi solo arrivi e orme tolte

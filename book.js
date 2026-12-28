@@ -11,7 +11,9 @@ function footSVG(o = {}) {
 }
 const pad = n => String(n).padStart(2, '0');
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const dayFmt = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'long', year: 'numeric' });
+const dayFmtI = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'long', year: 'numeric' });
+// una data rovinata non ferma il diario: al suo posto niente
+const dayFmt = { format: d => isNaN(d) ? '' : dayFmtI.format(d) };
 const monthFmt = new Intl.DateTimeFormat('it-IT', { month: 'long', year: 'numeric' });
 const timeFmt = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit' });
 const byDate = list => list.slice().sort((a, b) => a.created.localeCompare(b.created));
@@ -87,7 +89,7 @@ function atlasHTML(list, photoSrc) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Atlante delle mie orme</title>
-<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css" integrity="sha384-sHL9NAb7lN7rfvG5lfHpm643Xkcjzp4jFvuavGOndn6pjVqS6ny56CAt3nsEVT4H" crossorigin="anonymous">
 <style>
 :root{--pine:#0b5e4a;--stamp:#e05a00;--bg:#fff;--ink:#10201f;--muted:#5b6b69;--line:#e1e7e5;--card:#fff}
 @media (prefers-color-scheme:dark){:root{--bg:#0c1716;--ink:#eaf2f0;--muted:#9fb2af;--line:#24413e;--card:#122220}}
@@ -120,7 +122,7 @@ footer{color:var(--muted);font-size:14px;padding:0 max(5vw,16px) 32px;max-width:
 <div id="map"></div>
 <main id="list"></main>
 <footer>Fatto con Waander Steps. Mappa © OpenStreetMap, © CARTO. Le foto sono nella cartella accanto a questo file.</footer>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js" integrity="sha384-cxOPjt7s7Iz04uaHJceBmS+qpjv2JkIHNVcuOrM+YHwZOmJGBXI00mdUXEq65HTH" crossorigin="anonymous"></script>
 <script>
 (function(){
 var DATA=${json};
@@ -166,8 +168,9 @@ DATA.slice().reverse().forEach(function(p){
 }
 
 function kml(list) {
+  const num = v => { const n = Number(v); return isFinite(n) ? n : 0; };
   const x = s => String(s).replace(/[<>&'"]/g, c => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
-  const marks = byDate(list).map(t => `<Placemark><name>${x(dayFmt.format(new Date(t.created)))}${t.place ? ' · ' + x(t.place) : ''}</name><description>${x(t.text)}</description><TimeStamp><when>${t.created}</when></TimeStamp><Point><coordinates>${t.lon},${t.lat}${t.alt != null ? ',' + t.alt : ''}</coordinates></Point></Placemark>`).join('\n');
+  const marks = byDate(list).map(t => `<Placemark><name>${x(dayFmt.format(new Date(t.created)))}${t.place ? ' · ' + x(t.place) : ''}</name><description>${x(t.text)}</description><TimeStamp><when>${x(t.created)}</when></TimeStamp><Point><coordinates>${num(t.lon)},${num(t.lat)}${t.alt != null ? ',' + num(t.alt) : ''}</coordinates></Point></Placemark>`).join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Le mie orme</name>\n${marks}\n</Document></kml>`;
 }
 

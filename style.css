@@ -1,3 +1,10 @@
+/* i caratteri stanno dentro l'app: nessuna richiesta a Google Fonts */
+@font-face{font-family:'Caveat';font-style:normal;font-weight:500;font-display:swap;src:url(lib/fonts/caveat-latin-500-normal.woff2) format('woff2')}
+@font-face{font-family:'Caveat';font-style:normal;font-weight:700;font-display:swap;src:url(lib/fonts/caveat-latin-700-normal.woff2) format('woff2')}
+@font-face{font-family:'Instrument Sans';font-style:normal;font-weight:400;font-display:swap;src:url(lib/fonts/instrument-sans-latin-400-normal.woff2) format('woff2')}
+@font-face{font-family:'Instrument Sans';font-style:normal;font-weight:600;font-display:swap;src:url(lib/fonts/instrument-sans-latin-600-normal.woff2) format('woff2')}
+@font-face{font-family:'Instrument Sans';font-style:normal;font-weight:700;font-display:swap;src:url(lib/fonts/instrument-sans-latin-700-normal.woff2) format('woff2')}
+@font-face{font-family:'Special Elite';font-style:normal;font-weight:400;font-display:swap;src:url(lib/fonts/special-elite-latin-400-normal.woff2) format('woff2')}
 /* VOICE everyday, quiet and personal
    IDEA a pocket notebook of places: the map is the page, each thought a stone left on it
    PICTURE the live map full screen, thoughts as orange footprints, the postcard as keepsake

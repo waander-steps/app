@@ -11,10 +11,12 @@ const MAX_CHARS = 280;
 const $ = s => document.querySelector(s);
 const dateFmt = new Intl.DateTimeFormat('it-IT', { day: 'numeric', month: 'long', year: 'numeric' });
 const timeFmt = new Intl.DateTimeFormat('it-IT', { hour: '2-digit', minute: '2-digit' });
-const fmtDate = d => dateFmt.format(new Date(d));
+// una data rovinata non deve mai fermare l'app: al suo posto niente
+const okDate = d => { const x = new Date(d); return isNaN(x) ? null : x; };
+const fmtDate = d => { const x = okDate(d); return x ? dateFmt.format(x) : ''; };
 const monthFmt = new Intl.DateTimeFormat('it-IT', { month: 'long', year: 'numeric' });
-const fmtMonth = d => { const m = monthFmt.format(new Date(d)); return m.charAt(0).toUpperCase() + m.slice(1); };
-const fmtTime = d => timeFmt.format(new Date(d));
+const fmtMonth = d => { const x = okDate(d); if (!x) return ''; const m = monthFmt.format(x); return m.charAt(0).toUpperCase() + m.slice(1); };
+const fmtTime = d => { const x = okDate(d); return x ? timeFmt.format(x) : ''; };
 const pad = n => String(n).padStart(2, '0');
 
 function el(tag, attrs = {}, ...kids) {
@@ -106,7 +108,7 @@ const appUrl = () => location.origin + location.pathname.replace(/index\.html$/,
 const NO_LINK = /\b(?:(?:https?|ftp):\/\/|www\.)\S+|\b[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.(?:it|com|net|org|eu|io|app|info|biz|me|co|ly|xyz|link|site|online|top|shop|club|live|click|ru|cn|de|fr|uk|es|ch|at|nl|be|pt|us|tk|ml|ga|cf|gq|to|cc|tv|gl|gd|page|dev|ai)\b(?:\/\S*)?/gi;
 const unlink = s => String(s == null ? '' : s).replace(NO_LINK, '[link tolto]');
 const noTags = s => String(s == null ? '' : s).replace(/<[^>]*>?/g, '');
-const plain = (s, max) => unlink(s).replace(/[\u0000-\u0008\u000b-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, max);
+const plain = (s, max) => unlink(s).replace(/[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200d\u2060\ufeff\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, max);
 const myName = () => (lsGet('myname') || '').trim();
 function ormaLink(t, round) {
   const k = round ? 2 : 5;
@@ -128,7 +130,7 @@ function readOrma(hash) {
   if (!text) return null;
   return {
     oid: p.i, created: when.toISOString(), text, lat, lon,
-    alt: p.h != null && isFinite(p.h) ? Math.round(Number(p.h)) : null,
+    alt: p.h != null && isFinite(p.h) && Math.abs(Number(p.h)) <= 9000 ? Math.round(Number(p.h)) : null,
     place: plain(noTags(p.p), 60) || null, region: plain(noTags(p.r), 60) || null,
     country: typeof p.k === 'string' && /^[A-Z]{2}$/.test(p.k) ? p.k : null,
     from: plain(noTags(p.n), 40) || '', rounded: !!p.x, link: `${appUrl()}#o=${m[1]}`
@@ -438,12 +440,14 @@ async function runEnrich() {
   enriching = true;
   while (enrichQueue.length && navigator.onLine) {
     const t = enrichQueue.shift();
+    if (!thoughts.includes(t)) continue;   // eliminata nel frattempo
+    const la = t.lat.toFixed(4), lo = t.lon.toFixed(4);
     try {
-      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${t.lat}&lon=${t.lon}&zoom=10&accept-language=it`);
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${la}&lon=${lo}&zoom=10&accept-language=it`);
       if (r.ok) {
         const j = await r.json(), a = j.address || {};
         const comune = a.city || a.town || a.village || a.municipality || a.hamlet || a.county || j.name || null;
-        const near = await nearbyFeature(t.lat, t.lon);
+        const near = await nearbyFeature(la, lo);
         if (!t.placeEdited) t.place = near || comune;
         t.country = a.country_code ? a.country_code.toUpperCase() : null;
         t.region = a.state || a.region || a.province || a.county || null;
@@ -451,7 +455,7 @@ async function runEnrich() {
       }
     } catch { /* riprova più tardi */ }
     try {
-      const r = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${t.lat}&longitude=${t.lon}`);
+      const r = await fetch(`https://api.open-meteo.com/v1/elevation?latitude=${la}&longitude=${lo}`);
       if (r.ok) {
         const j = await r.json();
         if (j.elevation && j.elevation.length && isFinite(j.elevation[0])) t.alt = Math.round(j.elevation[0]);
@@ -460,7 +464,8 @@ async function runEnrich() {
     t.enriched = t.place != null;
     if (t.region === undefined) t.region = null;   // cercata almeno una volta
     t.synced = false; t.thumb = null;
-    await dbPut(t).catch(() => {});
+    // se nel frattempo l'hai eliminata, non la si riscrive: prima tornava fuori
+    if (thoughts.includes(t)) await dbPut(t).catch(() => {});
     renderList();
     await wait(1100);
   }
@@ -521,6 +526,7 @@ function askDelete(t, actions) {
     el('button', { class: 'btn ghost', type: 'button', onclick: () => openDetail(t) }, 'No'),
     el('button', { class: 'btn primary', type: 'button', onclick: async () => {
       if (window.HTDrive) window.HTDrive.forget(t);
+      const qi = enrichQueue.indexOf(t); if (qi >= 0) enrichQueue.splice(qi, 1);
       await dbDel(t.id).catch(() => {});
       thoughts = thoughts.filter(x => x.id !== t.id); dropURL(t.id);
       closeSheet(); renderPins(); renderList(); toast('Eliminata.');
@@ -883,7 +889,7 @@ async function cardThumb(t) {
   const m = el('canvas', { width: w, height: h }), g = m.getContext('2d');
   g.imageSmoothingQuality = 'high'; g.drawImage(c, 0, 0, w, h);
   t.thumb = m.toDataURL('image/jpeg', 0.62); t.thumbKey = cardKey(t);   // dopo il disegno: la mappa può essere appena arrivata
-  await dbPut(t).catch(() => {});
+  if (thoughts.includes(t) || friends.includes(t)) await dbPut(t).catch(() => {});
   return t.thumb;
 }
 
@@ -922,7 +928,7 @@ async function postcard(t) {
   openSheet(el('div', { class: 'detail' }, el('p', { class: 'muted', text: 'Preparo la cartolina…' })), { tall: true });
   const nameIn = el('input', { class: 'edit place', type: 'text', maxlength: 40, placeholder: 'Il tuo nome', autocomplete: 'given-name', id: 'signIn' });
   nameIn.value = myName();
-  const round = lsGet('round') === '1';
+  const round = true;   // si parte sempre da "solo la zona": la posizione esatta è una scelta, ogni volta
   const exact = el('input', { type: 'radio', name: 'pos', id: 'posExact', checked: !round });
   const zone = el('input', { type: 'radio', name: 'pos', id: 'posZone', checked: round });
   const img = el('img', { class: 'card-img', alt: 'Cartolina del pensiero' });
@@ -1167,7 +1173,10 @@ function openInstall() {
     } }, 'Installa Waander Steps')];
   else if (isIOS()) body = [
     el('p', { text: 'Su iPhone, da Safari:' }),
-    el('ol', {}, el('li', { text: 'tocca Condividi, il quadrato con la freccia' }), el('li', { text: 'scegli «Aggiungi alla schermata Home»' }), el('li', { text: 'conferma con «Aggiungi».' }))];
+    el('ol', {},
+      el('li', { text: 'tocca ⋯ accanto all\'indirizzo, poi Condividi (sugli iPhone non aggiornati Condividi è già in basso: il quadrato con la freccia)' }),
+      el('li', { text: 'scorri e scegli «Aggiungi alla schermata Home»' }),
+      el('li', { text: 'lascia acceso «Apri come app web» e tocca «Aggiungi».' }))];
   else body = [
     el('p', { text: 'Dal menu del browser (i tre puntini in alto) scegli «Installa app».' }),
     el('p', { class: 'muted', text: 'Se non c\'è, ricarica la pagina e riprova.' })];
@@ -1284,7 +1293,7 @@ function loadZip() {
   if (window.JSZip) return Promise.resolve(window.JSZip);
   return zipLib || (zipLib = new Promise((res, rej) => {
     const sc = document.createElement('script');
-    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+    sc.src = 'lib/jszip.min.js';   // dentro l'app, non da un servizio esterno
     sc.onload = () => res(window.JSZip);
     sc.onerror = () => { zipLib = null; sc.remove(); rej(new Error('zip')); };
     document.head.append(sc);
@@ -1336,10 +1345,25 @@ async function exportAll(btn) {
   } catch { toast('La prima volta, per preparare lo ZIP serve la rete.'); }
   btn.disabled = false; btn.textContent = label;
 }
-const okThought = raw => raw && typeof raw.id === 'string' && isFinite(raw.lat) && isFinite(raw.lon) && typeof raw.text === 'string' && typeof raw.created === 'string';
-const clean = raw => ({ id: raw.id, created: raw.created, text: raw.text, lat: +raw.lat, lon: +raw.lon, alt: raw.alt ?? null, altGps: raw.altGps ?? null,
-  acc: raw.acc ?? null, place: raw.place ?? null, country: raw.country ?? null, region: raw.region === undefined ? undefined : raw.region, placeEdited: !!raw.placeEdited, placeV: raw.placeV ?? null, enriched: raw.place != null,
-  fileId: raw.fileId ?? null, photoFileId: raw.photoFileId ?? null, photoName: raw.photoName ?? null, synced: false });
+/* un'orma che arriva da un backup o dal Drive si controlla campo per campo: una sola orma rovinata non deve fermare l'app */
+const numIn = (v, lo, hi) => { const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN; return isFinite(n) && n >= lo && n <= hi ? n : null; };
+const strMax = (v, max) => typeof v === 'string' ? v.slice(0, max) : null;
+const isoOf = v => { const x = typeof v === 'string' && v.length < 40 ? okDate(v) : null; return x ? x.toISOString() : null; };
+function sane(raw) {
+  if (!raw || typeof raw.text !== 'string') return null;
+  const created = isoOf(raw.created), lat = numIn(raw.lat, -90, 90), lon = numIn(raw.lon, -180, 180);
+  if (!created || lat == null || lon == null) return null;
+  const alt = numIn(raw.alt, -500, 9000), altGps = numIn(raw.altGps, -500, 9000);
+  return { created, text: raw.text.slice(0, 2000), lat, lon, alt: alt == null ? null : Math.round(alt), altGps: altGps == null ? null : Math.round(altGps),
+    acc: numIn(raw.acc, 0, 1e6), place: strMax(raw.place, 120), region: raw.region === undefined ? undefined : strMax(raw.region, 120),
+    country: typeof raw.country === 'string' && /^[A-Z]{2}$/.test(raw.country) ? raw.country : null,
+    edited: isoOf(raw.edited), placeEdited: !!raw.placeEdited, placeV: numIn(raw.placeV, 0, 99),
+    photoFileId: typeof raw.photoFileId === 'string' && /^[\w-]{5,200}$/.test(raw.photoFileId) ? raw.photoFileId : null, photoName: strMax(raw.photoName, 200) };
+}
+const okThought = raw => raw && typeof raw.id === 'string' && /^[\w.:-]{1,80}$/.test(raw.id) && !!sane(raw);
+const clean = raw => { const s = sane(raw); return { id: raw.id, ...s, enriched: s.place != null,
+  fileId: typeof raw.fileId === 'string' && /^[\w-]{5,200}$/.test(raw.fileId) ? raw.fileId : null, synced: false }; };
+const newer = (a, b) => (a.edited || a.created) > (b.edited || b.created);
 /* un'orma ricevuta salvata altrove (backup, Drive): ripulita come quando arriva da un link */
 function friendFrom(d) {
   if (!d || typeof d.oid !== 'string') return null;
@@ -1370,9 +1394,11 @@ $('#imp').addEventListener('change', async e => {
       const data = JSON.parse(await entry.async('string'));
       for (const raw of data.thoughts || []) {
         if (!okThought(raw)) continue;
-        const pf = raw.photoFile && zip.file(raw.photoFile);
-        const t = clean(raw);
-        t.photo = pf ? new Blob([await pf.async('arraybuffer')], { type: 'image/jpeg' }) : null;
+        const old = thoughts.find(x => x.id === raw.id), t = clean(raw);
+        if (old && !newer(t, old)) continue;   // quella sul telefono è uguale o più recente: resta lei
+        const pf = typeof raw.photoFile === 'string' && zip.file(raw.photoFile);
+        t.photo = pf ? new Blob([await pf.async('arraybuffer')], { type: 'image/jpeg' }) : old ? old.photo || null : null;
+        if (old) { t.fileId = old.fileId; t.photoFileId = t.photo === old.photo ? old.photoFileId : null; }
         await dbPut(t); n++;
       }
       n += await importFriends(data.friends);
@@ -1380,8 +1406,10 @@ $('#imp').addEventListener('change', async e => {
       const data = JSON.parse(await f.text());
       for (const raw of data.thoughts || []) {
         if (!okThought(raw)) continue;
-        const t = clean(raw);
-        t.photo = typeof raw.photo === 'string' && raw.photo.startsWith('data:image/') ? await (await fetch(raw.photo)).blob() : null;
+        const old = thoughts.find(x => x.id === raw.id), t = clean(raw);
+        if (old && !newer(t, old)) continue;
+        t.photo = typeof raw.photo === 'string' && raw.photo.startsWith('data:image/') ? await (await fetch(raw.photo)).blob() : old ? old.photo || null : null;
+        if (old) { t.fileId = old.fileId; t.photoFileId = t.photo === old.photo ? old.photoFileId : null; }
         await dbPut(t); n++;
       }
       n += await importFriends(data.friends);
@@ -1421,7 +1449,7 @@ function openAbout() {
       el('a', { class: 'btn primary', href: support, target: '_blank', rel: 'noopener' }, `Sostieni ${supportName()}`)) : null,
     print3d ? el('p', {}, 'Le montagne dove hai lasciato un\'orma possono diventare un ', el('a', { href: print3d, target: '_blank', rel: 'noopener' }, 'modellino in 3D'), '.') : null,
     el('p', { class: 'muted' }, 'Nasce da ', el('a', { href: 'https://waander.it', target: '_blank', rel: 'noopener' }, 'waander.it'), ', esplorazioni e cammini a piedi.'),
-    el('p', { class: 'muted', text: 'Versione 1.7 · gennaio 2027 · Mappe © OpenStreetMap, OpenTopoMap, Esri.' })));
+    el('p', { class: 'muted', text: 'Versione 0.78 · in prova · gennaio 2027 · Mappe © OpenStreetMap, OpenTopoMap, Esri.' })));
 }
 $('#brandBtn').addEventListener('click', openAbout);
 
@@ -1443,11 +1471,11 @@ $('#brandBtn').addEventListener('click', openAbout);
     if (h.arrived) { showView('map'); openArrival(h.arrived); }
     else if (h.bad) toast('Questo link non si legge: forse è stato tagliato.');
   });
-  renderPins(); renderList();
+  try { renderPins(); renderList(); } catch (e) { console.error(e); }
   window.HT = {
     el, toast, closeSheet, fmtTime, fmtDate,
     thoughts: () => thoughts,
-    save: t => dbPut(t),
+    save: t => (thoughts.includes(t) || friends.includes(t)) ? dbPut(t) : Promise.resolve(),
     add: async t => { await dbPut(t); thoughts.push(t); },
     remove: async t => { await dbDel(t.id); thoughts = thoughts.filter(x => x.id !== t.id); dropURL(t.id); },
     refresh: () => { renderPins(); renderList(); },
@@ -1456,7 +1484,8 @@ $('#brandBtn').addEventListener('click', openAbout);
     removeFriend: async f => { await dbDel(f.id); friends = friends.filter(x => x.id !== f.id); },
     friendFrom,
     reopenMenu: () => { if (!sheet.hidden) openMenu(); },
-    thumb: cardThumb
+    thumb: cardThumb,
+    sane
   };
   const askInstall = new URLSearchParams(location.search).has('installa');
   if (askInstall) history.replaceState(null, '', location.pathname + location.hash);
